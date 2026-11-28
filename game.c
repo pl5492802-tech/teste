@@ -1,51 +1,168 @@
+#include <stdio.h>
+#include <string.h>
 #include "game.h"
 
-static void serve(Game *g, int dir)
+static const char *nome_item[NITENS] = { "a lupa", "o curativo", "a lata", "a algema", "a serra" };
+
+static int sorteio(Game *g, int n)
 {
-    g->bx = (W - BS) / 2;
-    g->by = (H - BS) / 2;
-    g->vx = 5 * dir;
-    g->vy = ((g->s1 + g->s2) & 1) ? -3 : 3;
+    g->seed = g->seed * 1103515245u + 12345u;
+    return (int)((g->seed >> 16) % (unsigned)n);
 }
 
-void game_reset(Game *g)
+static void diz(Game *g, const char *t)
 {
-    g->p1 = g->p2 = (H - PH) / 2;
-    g->s1 = g->s2 = 0;
-    serve(g, 1);
+    size_t n = strlen(g->msg);
+    snprintf(g->msg + n, sizeof g->msg - n, "%s%s", n ? "\n" : "", t);
 }
 
-static int clamp(int v) { return v < 0 ? 0 : v > H - PH ? H - PH : v; }
-
-static void bounce(Game *g, int py)
+void game_restantes(const Game *g, int *reais, int *festins)
 {
-    /* o ponto de contato define o angulo */
-    g->vy = ((g->by + BS / 2) - (py + PH / 2)) / 7;
-    g->vx = -g->vx;
-    if (g->vx > 0 && g->vx < 10) g->vx++;
-    if (g->vx < 0 && g->vx > -10) g->vx--;
+    *reais = *festins = 0;
+    for (int i = g->pos; i < g->total; i++)
+        if (g->bala[i]) (*reais)++; else (*festins)++;
 }
 
-void game_step(Game *g, int d1, int d2)
+static void carregar(Game *g)
 {
-    if (g->s1 >= WIN || g->s2 >= WIN) return;
-    g->p1 = clamp(g->p1 + d1 * 7);
-    g->p2 = clamp(g->p2 + d2 * 7);
-    g->bx += g->vx;
-    g->by += g->vy;
-    if (g->by < 0)      { g->by = -g->by; g->vy = -g->vy; }
-    if (g->by > H - BS) { g->by = 2 * (H - BS) - g->by; g->vy = -g->vy; }
-
-    if (g->vx < 0 && g->bx <= P1X + PW && g->bx + BS >= P1X &&
-        g->by + BS >= g->p1 && g->by <= g->p1 + PH) {
-        g->bx = P1X + PW;
-        bounce(g, g->p1);
+    char t[96];
+    g->total = 2 + sorteio(g, 7);
+    int reais = g->total / 2;
+    for (int i = 0; i < g->total; i++) g->bala[i] = i < reais;
+    for (int i = g->total - 1; i > 0; i--) {
+        int j = sorteio(g, i + 1), x = g->bala[i];
+        g->bala[i] = g->bala[j];
+        g->bala[j] = x;
     }
-    if (g->vx > 0 && g->bx + BS >= P2X && g->bx <= P2X + PW &&
-        g->by + BS >= g->p2 && g->by <= g->p2 + PH) {
-        g->bx = P2X - BS;
-        bounce(g, g->p2);
+    g->pos = 0;
+    g->visto = -1;
+    for (int p = 0; p < 2; p++)
+        for (int k = 0; k < g->rodada; k++) {
+            int soma = 0;
+            for (int i = 0; i < NITENS; i++) soma += g->item[p][i];
+            if (soma < MAX_ITENS) g->item[p][sorteio(g, NITENS)]++;
+        }
+    snprintf(t, sizeof t, "Nova carga: %d reais e %d festins, em ordem secreta.", reais, g->total - reais);
+    diz(g, t);
+}
+
+static void nova_rodada(Game *g)
+{
+    g->vida_max = 2 + g->rodada;
+    g->vida[EU] = g->vida[RIVAL] = g->vida_max;
+    memset(g->item, 0, sizeof g->item);
+    g->preso[EU] = g->preso[RIVAL] = 0;
+    g->serrada = 0;
+    g->vez = EU;
+    carregar(g);
+}
+
+void game_reset(Game *g, unsigned int seed)
+{
+    memset(g, 0, sizeof *g);
+    g->seed = seed;
+    g->rodada = 1;
+    nova_rodada(g);
+}
+
+int game_pode(const Game *g, int a)
+{
+    if (g->fim || a < 0 || a >= NACOES) return 0;
+    if (a < A_ITEM) return 1;
+    int it = a - A_ITEM, p = g->vez;
+    if (!g->item[p][it]) return 0;
+    if (it == CURATIVO) return g->vida[p] < g->vida_max;
+    if (it == ALGEMA) return !g->preso[!p];
+    if (it == SERRA) return !g->serrada;
+    return 1;
+}
+
+static void passar_vez(Game *g)
+{
+    int outro = !g->vez;
+    if (g->preso[outro]) {
+        g->preso[outro] = 0;
+        diz(g, outro == EU ? "Você está algemado e perde a vez." : "O rival está algemado e perde a vez.");
+    } else {
+        g->vez = outro;
     }
-    if (g->bx + BS < 0) { g->s2++; serve(g, -1); }
-    if (g->bx > W)      { g->s1++; serve(g, 1); }
+}
+
+static void usar(Game *g, int it)
+{
+    int p = g->vez;
+    char t[96];
+    g->item[p][it]--;
+    snprintf(t, sizeof t, "%s %s.", p == EU ? "Você usou" : "O rival usou", nome_item[it]);
+    diz(g, t);
+    if (it == LUPA) {
+        if (p == EU) diz(g, g->bala[g->pos] ? "O próximo cartucho é REAL." : "O próximo cartucho é FESTIM.");
+        else g->visto = g->bala[g->pos];
+    } else if (it == CURATIVO) {
+        g->vida[p]++;
+    } else if (it == LATA) {
+        diz(g, g->bala[g->pos] ? "Saiu um cartucho REAL, sem disparo." : "Saiu um FESTIM, sem disparo.");
+        g->pos++;
+        g->visto = -1;
+        if (g->pos == g->total) carregar(g);
+    } else if (it == ALGEMA) {
+        g->preso[!p] = 1;
+    } else {
+        g->serrada = 1;
+        diz(g, "O próximo disparo real tira 2 vidas.");
+    }
+}
+
+int game_act(Game *g, int a)
+{
+    if (!game_pode(g, a)) return 0;
+    g->msg[0] = 0;
+    if (a >= A_ITEM) {
+        usar(g, a - A_ITEM);
+        return 1;
+    }
+    int p = g->vez, alvo = a == A_SI ? p : !p;
+    int real = g->bala[g->pos++];
+    if (p == EU) diz(g, a == A_SI ? "Você atirou em si mesmo..." : "Você atirou no rival...");
+    else         diz(g, a == A_SI ? "O rival atirou em si mesmo..." : "O rival atirou em você...");
+    diz(g, real ? "BANG! Era real." : "Clique. Era festim.");
+    if (real) g->vida[alvo] -= g->serrada ? 2 : 1;
+    g->serrada = 0;
+    g->visto = -1;
+
+    if (g->vida[alvo] <= 0) {
+        g->vida[alvo] = 0;
+        if (alvo == RIVAL && g->rodada < RODADAS) {
+            g->rodada++;
+            diz(g, "Você venceu a rodada!");
+            nova_rodada(g);
+        } else {
+            g->fim = 1;
+            g->vencedor = !alvo;
+        }
+        return 1;
+    }
+    /* festim em si mesmo mantem a vez */
+    if (real || a == A_OUTRO) passar_vez(g);
+    if (g->pos == g->total) carregar(g);
+    return 1;
+}
+
+/* o computador so sabe o que um jogador saberia: contagens e o que viu na lupa */
+int game_rival(const Game *g)
+{
+    int reais, festins, certo = g->visto;
+    game_restantes(g, &reais, &festins);
+    if (!festins) certo = 1;
+    if (!reais) certo = 0;
+    if (game_pode(g, A_ITEM + CURATIVO)) return A_ITEM + CURATIVO;
+    if (certo < 0 && game_pode(g, A_ITEM + LUPA)) return A_ITEM + LUPA;
+    if (certo == 0) return A_SI;
+    if (certo == 1) {
+        if (game_pode(g, A_ITEM + ALGEMA) && g->total - g->pos > 1) return A_ITEM + ALGEMA;
+        if (g->vida[EU] > 1 && game_pode(g, A_ITEM + SERRA)) return A_ITEM + SERRA;
+        return A_OUTRO;
+    }
+    if (reais == festins && game_pode(g, A_ITEM + LATA)) return A_ITEM + LATA;
+    return reais >= festins ? A_OUTRO : A_SI;
 }

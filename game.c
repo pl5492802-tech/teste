@@ -16,6 +16,16 @@ static void diz(Game *g, const char *t)
     snprintf(g->msg + n, sizeof g->msg - n, "%s%s", n ? "\n" : "", t);
 }
 
+/* no duelo os dois lados sao pessoas, chamadas pelo numero */
+static const char *jogador(int p) { return p == EU ? "Jogador 1" : "Jogador 2"; }
+
+static void diz_jogador(Game *g, int p, const char *resto)
+{
+    char t[96];
+    snprintf(t, sizeof t, "%s %s", jogador(p), resto);
+    diz(g, t);
+}
+
 void game_restantes(const Game *g, int *reais, int *festins)
 {
     *reais = *festins = 0;
@@ -42,7 +52,7 @@ static void carregar(Game *g)
             for (int i = 0; i < NITENS; i++) soma += g->item[p][i];
             if (soma < MAX_ITENS) g->item[p][sorteio(g, NITENS)]++;
         }
-    snprintf(t, sizeof t, "Nova carga: %d reais e %d festins, em ordem secreta.", reais, g->total - reais);
+    snprintf(t, sizeof t, "Nova carga: %d reais e %d festins.", reais, g->total - reais);
     diz(g, t);
 }
 
@@ -82,7 +92,8 @@ static void passar_vez(Game *g)
     int outro = !g->vez;
     if (g->preso[outro]) {
         g->preso[outro] = 0;
-        diz(g, outro == EU ? "Você está algemado e perde a vez." : "O rival está algemado e perde a vez.");
+        if (g->duelo) diz_jogador(g, outro, "está algemado e perde a vez.");
+        else diz(g, outro == EU ? "Você está algemado e perde a vez." : "O coelho está algemado e perde a vez.");
     } else {
         g->vez = outro;
     }
@@ -93,10 +104,14 @@ static void usar(Game *g, int it)
     int p = g->vez;
     char t[96];
     g->item[p][it]--;
-    snprintf(t, sizeof t, "%s %s.", p == EU ? "Você usou" : "O rival usou", nome_item[it]);
+    if (g->duelo) snprintf(t, sizeof t, "%s usou %s.", jogador(p), nome_item[it]);
+    else snprintf(t, sizeof t, "%s %s.", p == EU ? "Você usou" : "O coelho usou", nome_item[it]);
     diz(g, t);
     if (it == LUPA) {
-        if (p == EU) diz(g, g->bala[g->pos] ? "O próximo cartucho é REAL." : "O próximo cartucho é FESTIM.");
+        if (g->duelo) {              /* tela dividida: o resultado fica escondido */
+            g->visto = g->bala[g->pos];
+            diz(g, "Segure Y para espiar.");
+        } else if (p == EU) diz(g, g->bala[g->pos] ? "O próximo cartucho é REAL." : "O próximo cartucho é FESTIM.");
         else g->visto = g->bala[g->pos];
     } else if (it == CURATIVO) {
         g->vida[p]++;
@@ -123,16 +138,32 @@ int game_act(Game *g, int a)
     }
     int p = g->vez, alvo = a == A_SI ? p : !p;
     int real = g->bala[g->pos++];
-    if (p == EU) diz(g, a == A_SI ? "Você atirou em si mesmo..." : "Você atirou no rival...");
-    else         diz(g, a == A_SI ? "O rival atirou em si mesmo..." : "O rival atirou em você...");
+    if (g->duelo) diz_jogador(g, p, a == A_SI ? "atirou em si mesmo..." : "atirou no rival...");
+    else if (p == EU) diz(g, a == A_SI ? "Você atirou em si mesmo..." : "Você atirou no coelho...");
+    else         diz(g, a == A_SI ? "O coelho atirou em si mesmo..." : "O coelho atirou em você...");
     diz(g, real ? "BANG! Era real." : "Clique. Era festim.");
     if (real) g->vida[alvo] -= g->serrada ? 2 : 1;
     g->serrada = 0;
     g->visto = -1;
+    g->ev++;
+    g->ev_quem = p;
+    g->ev_alvo = alvo;
+    g->ev_real = real;
 
     if (g->vida[alvo] <= 0) {
         g->vida[alvo] = 0;
-        if (alvo == RIVAL && g->rodada < RODADAS) {
+        if (g->duelo) {
+            int w = !alvo;
+            if (++g->vitorias[w] < 2) {
+                g->rodada++;
+                diz_jogador(g, w, "venceu a rodada!");
+                nova_rodada(g);
+                g->vez = alvo;           /* quem perdeu comeca a proxima */
+            } else {
+                g->fim = 1;
+                g->vencedor = w;
+            }
+        } else if (alvo == RIVAL && g->rodada < RODADAS) {
             g->rodada++;
             diz(g, "Você venceu a rodada!");
             nova_rodada(g);

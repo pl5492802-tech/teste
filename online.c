@@ -12,7 +12,7 @@
    uma versao "sem rede" (todas as funcoes falham) e o jogo continua compilando.
    Se der "undefined reference" para socket/bind/listen/accept/connect/select no link,
    descomente a linha abaixo para forcar a versao sem rede. */
-/* #define ONLINE_SEM_REDE */
+#define ONLINE_SEM_REDE
 #if defined(_XBOX)
 #  define ONLINE_TEM_REDE 1
 #elif defined(__has_include)

@@ -8,6 +8,24 @@
 #include <string.h>
 #include <stdlib.h>
 
+/* Deteccao de rede: se o SDK nao tiver os cabecalhos de socket, o arquivo compila
+   uma versao "sem rede" (todas as funcoes falham) e o jogo continua compilando.
+   Se der "undefined reference" para socket/bind/listen/accept/connect/select no link,
+   descomente a linha abaixo para forcar a versao sem rede. */
+/* #define ONLINE_SEM_REDE */
+#if defined(_XBOX)
+#  define ONLINE_TEM_REDE 1
+#elif defined(__has_include)
+#  if __has_include(<sys/socket.h>) && __has_include(<netinet/in.h>) && __has_include(<arpa/inet.h>) && \
+      __has_include(<sys/select.h>) && __has_include(<fcntl.h>) && __has_include(<unistd.h>) && __has_include(<signal.h>)
+#    define ONLINE_TEM_REDE 1
+#  endif
+#endif
+#ifdef ONLINE_SEM_REDE
+#  undef ONLINE_TEM_REDE
+#endif
+
+#ifdef ONLINE_TEM_REDE
 #ifdef _XBOX
 #include <winsock2.h>
 #include <xtl.h>
@@ -221,3 +239,16 @@ int online_poll(Online *o, char *line, unsigned cap)
     if (r < 0) o->connected = 0;
     return r;
 }
+
+#else  /* ---- sem rede neste SDK: o jogo compila, mas o online sempre falha ---- */
+
+int online_init(Online *o) { if (o) { memset(o, 0, sizeof *o); o->socket_fd = o->listen_fd = -1; } return 0; }
+void online_close(Online *o) { (void)o; }
+int online_listen(Online *o, unsigned short port, const char *password) { (void)o; (void)port; (void)password; return 0; }
+int online_host_poll(Online *o) { (void)o; return -1; }
+int online_join(Online *o, const char *ip, unsigned short port, const char *password) { (void)o; (void)ip; (void)port; (void)password; return 0; }
+int online_send_action(Online *o, int action) { (void)o; (void)action; return 0; }
+int online_send_state(Online *o, const void *data, unsigned size) { (void)o; (void)data; (void)size; return 0; }
+int online_poll(Online *o, char *line, unsigned capacity) { (void)o; (void)line; (void)capacity; return -1; }
+
+#endif

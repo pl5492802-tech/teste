@@ -1,18 +1,6 @@
 #include <stdio.h>
 #include <string.h>
 #include "game.h"
-#include "save.h"
-
-/* estatisticas salvas em arquivo: carregadas na 1a vez e gravadas ao fim de cada partida */
-static SaveJogo meu_save;
-static int save_carregado;
-
-static void partida_terminou(const Game *g)
-{
-    unsigned rodadas = g->vencedor == EU ? RODADAS : (unsigned)(g->rodada - 1);
-    if (!save_carregado) { save_carregar(&meu_save); save_carregado = 1; }
-    save_registrar_partida(&meu_save, g->duelo, g->vencedor == EU, rodadas);
-}
 
 static const char *nome_item[NITENS] = { "a lupa", "o cigarro", "a cerveja", "a algema", "a serra", "o inversor", "o celular" };
 
@@ -211,7 +199,6 @@ int game_act(Game *g, int a)
             } else {
                 g->fim = 1;
                 g->vencedor = w;
-                partida_terminou(g);
             }
         } else if (alvo == RIVAL && g->rodada < RODADAS) {
             g->rodada++;
@@ -220,7 +207,6 @@ int game_act(Game *g, int a)
         } else {
             g->fim = 1;
             g->vencedor = !alvo;
-            partida_terminou(g);
         }
         return 1;
     }

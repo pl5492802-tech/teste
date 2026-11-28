@@ -2,6 +2,8 @@
 #include <stdint.h>
 
 #include "gfx.h"
+#include "som.h"
+#include "sons.h"
 #include "ui.h"
 #include "xsdk/gpu.h"
 #include "xsdk/kernel.h"
@@ -9,7 +11,8 @@
 #include "xsdk/present.h"
 #include "xsdk/text.h"
 
-static Ui u = { .velocidade = 1, .vibracao = 1, .anim = -1, .item_anim = -1, .cx_anim = -1, .cam_anim = -1 };
+static Ui u = { .velocidade = 1, .vibracao = 1, .anim = -1, .item_anim = -1, .cx_anim = -1, .cam_anim = -1,
+                .musica = 2, .efeitos = 3, .tela = TELA_INTRO };
 
 static int ler(int n, uint16_t *botoes)
 {
@@ -118,7 +121,9 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
 {
     uint16_t qualquer = novo[0] | novo[1];
 
-    if (u.tela == TELA_MENU) {
+    if (u.tela == TELA_INTRO) {
+        if (++u.intro_t >= INTRO_FIM || (qualquer & INPUT_GAMEPAD_A)) u.tela = TELA_MENU;
+    } else if (u.tela == TELA_MENU) {
         passo(&u.sel_menu, novo[0], M_TOTAL);
         if (novo[0] & INPUT_GAMEPAD_A) {
             if (u.sel_menu == M_SAIR) return 0;
@@ -132,6 +137,8 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
                    !!(novo[0] & INPUT_GAMEPAD_DPAD_LEFT);
         if (u.sel_config == C_VELOCIDADE && lado) u.velocidade = (u.velocidade + lado + 3) % 3;
         if (u.sel_config == C_VIBRACAO && lado) u.vibracao = !u.vibracao;
+        if (u.sel_config == C_MUSICA && lado) u.musica = (u.musica + lado + 4) % 4;
+        if (u.sel_config == C_EFEITOS && lado) u.efeitos = (u.efeitos + lado + 4) % 4;
         if ((novo[0] & INPUT_GAMEPAD_B) || (u.sel_config == C_VOLTAR && (novo[0] & INPUT_GAMEPAD_A)))
             u.tela = TELA_MENU;
     } else if (qualquer & INPUT_GAMEPAD_BACK) {
@@ -200,6 +207,10 @@ int main(void)
         return 1;
     }
 
+    som_abrir();
+    static Ui anterior;
+    anterior = u;
+
     uint16_t antes[2] = { 0xFFFF, 0xFFFF };
     int espera = 0;
     for (;; u.quadro++) {
@@ -212,6 +223,9 @@ int main(void)
             antes[i] = agora[i];
         }
         if (!atualizar(novo, agora, tem2, &espera)) break;
+        som_volume(u.musica, u.efeitos);
+        sons_do_jogo(&anterior, &u);
+        anterior = u;
 
         uint32_t endereco;
         if (!NT_SUCCESS(xsdk_present_begin(&endereco, 5000))) break;
@@ -222,6 +236,7 @@ int main(void)
         xsdk_present_end();
     }
     parar_vibracao();
+    som_fechar();
     /* a saida do titulo libera a GPU e a memoria */
     xsdk_present_close();
     xsdk_text_close();

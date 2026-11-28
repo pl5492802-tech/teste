@@ -9,9 +9,10 @@ void spr(int id, int x, int y, int w, int h, uint32_t argb);
 void spr_parte(int id, int sx, int sy, int sw, int sh, int x, int y, int w, int h, uint32_t argb);
 void txt(int x, int y, int escala, uint32_t argb, const char *s);
 
-enum { TELA_MENU, TELA_CONFIG, TELA_JOGO };
+enum { TELA_MENU, TELA_CONFIG, TELA_JOGO, TELA_INTRO };
+enum { INTRO_FIM = 240 };            /* abertura: 4 segundos (60 quadros por segundo) */
 enum { M_JOGAR, M_COOP, M_CONFIG, M_SAIR, M_TOTAL };
-enum { C_VELOCIDADE, C_VIBRACAO, C_VOLTAR, C_TOTAL };
+enum { C_VELOCIDADE, C_VIBRACAO, C_MUSICA, C_EFEITOS, C_VOLTAR, C_TOTAL };
 enum { ANIM_FIM = 90, ANIM_IMPACTO = 32, ANIM_ITEM = 96, CAM_FIM = 120 };
 /* caixa de itens: o bau abre, as maos pegam um item de cada vez, e ele fecha */
 enum {
@@ -45,6 +46,8 @@ typedef struct {
     uint32_t quadro;
     int nos_itens, sel_item;           /* escolhendo item nos quadrados, e qual */
     int mira_t;                        /* quadros desde a ultima troca de mira */
+    int musica, efeitos;               /* volume: 0 desligado a 3 */
+    int intro_t;                       /* quadros da abertura */
 } Ui;
 
 void ui_draw(const Ui *u);

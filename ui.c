@@ -364,7 +364,6 @@ static void menu(const Ui *u)
         "Velocidade do coelho e vibração", "Voltar ao Aurora" };
     fundo_menu();
     spr(S_LOGO, 40, 30, 642, 224, SEM);
-    txt(48, 266, 2, AMARELO, "created by redzin");
     em_pe(S_COELHO, 250, 580, 130, SEM);
     em_pe(u->sel_menu == M_SAIR ? S_CARA3 : S_CARA5, 540, 560, 130, SEM);
     spr(S_BRANCO, 80, 578, 620, 22, 0xFF4A2C1C);
@@ -608,9 +607,23 @@ static void jogo(const Ui *original)
     }
 }
 
+/* abertura: o nome do jogo e, embaixo, o autor; aparece, fica e some antes do menu */
+static void intro(const Ui *u)
+{
+    int t = u->intro_t, a = 255;
+    if (t < 40) a = t * 255 / 40;
+    else if (t > INTRO_FIM - 40) a = (INTRO_FIM - t) * 255 / 40;
+    if (a < 0) a = 0;
+    fundo_menu();
+    spr(S_LOGO, 222, 150, 835, 291, SEM);
+    centro(640, 480, 3, AMARELO, "created by redzin");
+    ret(0, 0, 1280, 720, (uint32_t)(255 - a) << 24);       /* preto por cima: entra e sai suave */
+}
+
 void ui_draw(const Ui *u)
 {
-    if (u->tela == TELA_MENU) menu(u);
+    if (u->tela == TELA_INTRO) intro(u);
+    else if (u->tela == TELA_MENU) menu(u);
     else if (u->tela == TELA_CONFIG) config(u);
     else jogo(u);
 }

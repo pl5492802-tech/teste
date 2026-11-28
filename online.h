@@ -1,39 +1,46 @@
 #ifndef ONLINE_H
 #define ONLINE_H
-#include <stdint.h>
 
-/* Conexao DIRETA entre dois consoles (sem servidor relay).
-   - O console que cria a sala escuta uma porta TCP (online_listen).
-   - O outro console conecta no IP do host e envia a senha (online_join).
-   - O host valida as jogadas e e a autoridade do estado da partida. */
-#define ONLINE_LINE_MAX 4096
-#define ONLINE_PASS_LEN 6
-#define ONLINE_CHARS "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-typedef struct {
-    int socket_fd;      /* conexao com o outro jogador (-1 se nao ha) */
-    int listen_fd;      /* socket de escuta do host (-1 se nao ha) */
-    int connected;      /* 1 depois que a senha foi aceita */
-    int is_host;
+#define ONLINE_PASS_LEN 6      /* tamanho fixo da senha (letras e numeros) */
+#define ONLINE_PORT 7777       /* porta padrao (TCP do jogo + UDP de descoberta) */
+
+typedef struct Online {
     int inited;
-    unsigned pending;   /* quadros esperando a senha de quem acabou de conectar */
-    char pass[ONLINE_PASS_LEN + 1];
-    char rx[ONLINE_LINE_MAX];
+    int is_host;
+    int connected;
+    int socket_fd;             /* conexao com o outro jogador */
+    int listen_fd;             /* host: socket TCP esperando o outro entrar */
+    int disc_fd;               /* host: socket UDP que responde "quem tem essa senha?" */
+    int pending;
     unsigned rx_len;
+    char rx[4096];             /* linha em montagem (cabe STATE de 1500 bytes = ~3000 hex) */
+    char pass[ONLINE_PASS_LEN + 1];
 } Online;
 
-int online_init(Online *o);
-void online_close(Online *o);   /* seguro chamar varias vezes */
+int  online_init(Online *o);
+void online_close(Online *o);
 
-/* Host: abre a porta e espera. Retorna 1 se abriu. */
-int online_listen(Online *o, unsigned short port, const char *password);
-/* Host: chamar a cada quadro. 1 = jogador entrou com a senha certa, 0 = ainda esperando, -1 = erro. */
-int online_host_poll(Online *o);
-/* Convidado: ip no formato "a.b.c.d". Bloqueia por alguns segundos. Retorna 1 se entrou. */
-int online_join(Online *o, const char *ip, unsigned short port, const char *password);
+/* HOST: cria a sala com a senha. Chame online_host_poll() todo quadro. */
+int  online_listen(Online *o, unsigned short port, const char *password);
+/* HOST: 1 = outro jogador entrou, 0 = esperando, -1 = erro */
+int  online_host_poll(Online *o);
 
-int online_send_action(Online *o, int action);
-int online_send_state(Online *o, const void *data, unsigned size);
-/* Retorna 1 quando uma linha completa foi recebida, 0 quando ainda nao ha dados, -1 em erro/desconexao. */
-int online_poll(Online *o, char *line, unsigned capacity);
+/* CONVIDADO: acha a sala pela SENHA (mesma rede local) e entra. Bloqueia ate ~12 s. */
+int  online_join_password(Online *o, unsigned short port, const char *password);
+/* CONVIDADO: entra direto pelo IP do host (funciona tambem pela internet com porta aberta). */
+int  online_join(Online *o, const char *ip, unsigned short port, const char *password);
+
+int  online_send_action(Online *o, int action);
+int  online_send_state(Online *o, const void *data, unsigned size);
+/* 1 = linha recebida ("ACT n" ou "STATE tam HEX..."), 0 = nada ainda, -1 = desconectou.
+   Use um buffer de pelo menos 4096 bytes em 'line'. */
+int  online_poll(Online *o, char *line, unsigned cap);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

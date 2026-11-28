@@ -13,6 +13,9 @@ typedef struct {
     int vez, serrada, preso[2], visto;   /* visto: o rival olhou com a lupa */
     int rodada, fim, vencedor;
     unsigned int seed;
+    int duelo, vitorias[2];        /* dois jogadores: melhor de 3 rodadas */
+    /* ultimo disparo, para a animacao: ev conta os tiros */
+    int ev, ev_quem, ev_alvo, ev_real;
     char msg[400];
 } Game;
 

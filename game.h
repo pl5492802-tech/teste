@@ -6,7 +6,7 @@ enum { LUPA, CURATIVO, LATA, ALGEMA, SERRA, INVERSOR, CELULAR, NITENS };
 /* CURATIVO = cigarro, LATA = cerveja */
 /* acoes: atirar no outro, atirar em si, ou usar o item (A_ITEM + tipo) */
 enum { A_OUTRO, A_SI, A_ITEM, NACOES = A_ITEM + NITENS };
-enum { RODADAS = 3, MAX_ITENS = 6 };
+enum { RODADAS = 3, MAX_ITENS = 4 };     /* um item em cada quadrado da mesa */
 
 typedef struct {
     int bala[8], total, pos;       /* 1 = cartucho real, 0 = festim */
@@ -21,6 +21,9 @@ typedef struct {
     int cel_pos, cel_val;          /* cartucho revelado pelo celular */
     int evi, evi_quem, evi_tipo, evi_val;   /* ultimo item usado (animacao) */
     int cx, cx_n[2], cx_item[2][MAX_ITENS]; /* caixa de itens: cx conta as aberturas */
+    int slot[2][MAX_ITENS];        /* o que ha em cada quadrado: tipo + 1, ou 0 se vazio */
+    int cx_slot[2][MAX_ITENS];     /* em que quadrado caiu cada item da caixa */
+    int escolhido;                 /* quadrado do item que sera usado */
     char msg[400];
 } Game;
 

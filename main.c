@@ -17,10 +17,13 @@ static int ler(int n, uint16_t *botoes)
     *botoes = 0;
     if (XamInputGetState(n, 0, &c) != ERROR_SUCCESS) return 0;
     uint16_t b = c.gamepad.buttons;
-    if (c.gamepad.thumb_ly > 16000) b |= INPUT_GAMEPAD_DPAD_UP;
-    if (c.gamepad.thumb_ly < -16000) b |= INPUT_GAMEPAD_DPAD_DOWN;
-    if (c.gamepad.thumb_lx > 16000) b |= INPUT_GAMEPAD_DPAD_RIGHT;
-    if (c.gamepad.thumb_lx < -16000) b |= INPUT_GAMEPAD_DPAD_LEFT;
+    int x = c.gamepad.thumb_lx, y = c.gamepad.thumb_ly;
+    if (x * (x < 0 ? -1 : 1) > y * (y < 0 ? -1 : 1)) y = 0;
+    else x = 0;
+    if (y > 16000) b |= INPUT_GAMEPAD_DPAD_UP;
+    if (y < -16000) b |= INPUT_GAMEPAD_DPAD_DOWN;
+    if (x > 16000) b |= INPUT_GAMEPAD_DPAD_RIGHT;
+    if (x < -16000) b |= INPUT_GAMEPAD_DPAD_LEFT;
     *botoes = b;
     return 1;
 }
@@ -42,7 +45,9 @@ static void comecar(int coop)
 {
     game_reset(&u.g, u.quadro);       /* o momento do botao sorteia a partida */
     u.coop = u.g.duelo = coop;
-    u.sel_acao = u.espiando = 0;
+    u.sel_acao = A_OUTRO;
+    u.espiando = u.nos_itens = u.sel_item = 0;
+    u.mira_t = MIRA_TROCA;
     u.anim = u.item_anim = u.cx_anim = u.cam_anim = -1;
     u.cx_vista = 0;                   /* a primeira caixa abre ao comecar */
     u.tela = TELA_JOGO;
@@ -62,8 +67,49 @@ static void agir(int acao)
     if (u.g.ev != antes.ev) {
         u.antes = antes;
         u.anim = 0;
+        u.sel_acao = A_OUTRO;         /* a proxima jogada comeca mirando no rival */
+        u.nos_itens = 0;
     } else if (u.g.evi != antes.evi) {
         u.item_anim = 0;
+    }
+}
+
+/* na vez de uma pessoa: cima/baixo escolhem a mira; esquerda vai para os quadrados
+   dos itens; direita, na coluna da direita, volta para a arma */
+static void jogar(uint16_t b)
+{
+    if (u.mira_t < MIRA_TROCA) u.mira_t++;
+    if (!u.nos_itens) {
+        int mira = u.sel_acao;
+        if (b & INPUT_GAMEPAD_DPAD_UP) mira = A_OUTRO;
+        if (b & INPUT_GAMEPAD_DPAD_DOWN) mira = A_SI;
+        if (mira != u.sel_acao) {
+            u.sel_acao = mira;
+            u.mira_t = 0;
+        }
+        if (b & INPUT_GAMEPAD_DPAD_LEFT) {
+            u.nos_itens = 1;
+            u.sel_item = 1;            /* quadrado de cima, o mais perto da arma */
+        } else if (b & INPUT_GAMEPAD_A) {
+            agir(u.sel_acao);
+        }
+    } else {
+        /* quadrados: 0 1 em cima, 2 3 embaixo */
+        if (b & INPUT_GAMEPAD_DPAD_UP) u.sel_item &= 1;
+        if (b & INPUT_GAMEPAD_DPAD_DOWN) u.sel_item |= 2;
+        if (b & INPUT_GAMEPAD_DPAD_LEFT) u.sel_item &= 2;
+        if (b & INPUT_GAMEPAD_DPAD_RIGHT) {
+            if (u.sel_item & 1) u.nos_itens = 0;
+            else u.sel_item |= 1;
+        }
+        if (b & INPUT_GAMEPAD_B) u.nos_itens = 0;
+        if (u.nos_itens && (b & INPUT_GAMEPAD_A)) {
+            int tipo = u.g.slot[u.g.vez][u.sel_item] - 1;
+            if (tipo >= 0) {
+                u.g.escolhido = u.sel_item;
+                agir(A_ITEM + tipo);
+            }
+        }
     }
 }
 
@@ -113,7 +159,12 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
             *espera = 0;
         }
     } else if (u.cx_anim >= 0) {
-        if (++u.cx_anim >= CX_FIM || (u.cx_anim > 60 && (qualquer & INPUT_GAMEPAD_A))) {
+        /* primeiro a caixa de itens (A pula), depois a de balas (tempo fixo) */
+        int itens = itens_fim(&u.g);
+        ++u.cx_anim;
+        if (u.cx_anim > 60 && u.cx_anim < itens && (qualquer & INPUT_GAMEPAD_A))
+            u.cx_anim = itens;
+        if (u.cx_anim >= itens + BALAS_FIM) {
             u.cx_anim = -1;
             *espera = 0;
         }
@@ -134,8 +185,7 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
         u.falta_controle = n == 1 && !tem2;
         u.espiando = !!(segura[n] & INPUT_GAMEPAD_Y);
         uint16_t b = novo[n];
-        passo(&u.sel_acao, b, NACOES);
-        if (b & INPUT_GAMEPAD_A) agir(u.sel_acao);
+        jogar(b);
     }
     return 1;
 }

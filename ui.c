@@ -4,7 +4,7 @@
 
 #define SEM 0xFFFFFFFF
 enum { BRANCO = 0xFFEDE6DA, CINZA = 0xFF807870, VERMELHO = 0xFFE03038, VERDE = 0xFF70D878,
-       AMARELO = 0xFFF8C848, TELINHA = 0xFFC8D8B0 };
+       AMARELO = 0xFFF8C848, TELINHA = 0xFFC8D8B0, AZUL = 0xFF60A0F0 };
 
 static void caixa(int x, int y, int w, int h, uint32_t borda)
 {
@@ -13,7 +13,7 @@ static void caixa(int x, int y, int w, int h, uint32_t borda)
 }
 
 /* camera da cena: foco (cxx, cyy) com zoom cz em porcentagem; so a cena usa, o HUD nao */
-enum { VIDA_Y = 400, VIDA_W = 200, VIDA_H = 44, FOCO_Y = VIDA_Y + VIDA_H / 2 };   /* caixa de vida sob cada monitor */
+enum { VIDA_Y = 335, VIDA_Q = 25, FOCO_Y = VIDA_Y + VIDA_Q / 2 };   /* vida dentro da tela de cada monitor */
 static int cz = 100, cxx = 640, cyy = 360;
 
 static int tx(int x) { return (x - cxx) * cz / 100 + 640; }
@@ -110,43 +110,12 @@ static void anel(int x, int y, int s)
 /* desenho de cada item em um quadrado de lado s */
 static void icone(int it, int x, int y, int s)
 {
-    switch (it) {
-    case LUPA: {
-        int w = s * 8 / 10;
-        spr(S_LUPA, x + s / 10, y, w, w * 92 / 90, SEM);
-        break;
-    }
-    case CURATIVO:
-        ret(x, y + s * 5 / 12, s, s / 6, 0xFFF0EBDD);
-        ret(x, y + s * 5 / 12, s / 4, s / 6, 0xFFD8883C);
-        ret(x + s - s / 8, y + s * 5 / 12, s / 8, s / 6, 0xFFE03038);
-        break;
-    case LATA:
-        ret(x + s / 4, y, s / 2, s, 0xFF3C8C4C);
-        ret(x + s / 4, y, s / 2, s / 12 + 1, 0xFFC0C0C0);
-        ret(x + s / 4, y + s * 3 / 8, s / 2, s / 4, AMARELO);
-        break;
-    case ALGEMA:
-        anel(x, y + s / 4, s * 5 / 12);
-        anel(x + s * 7 / 12, y + s / 4, s * 5 / 12);
-        ret(x + s * 5 / 12, y + s * 7 / 16, s / 6 + 1, s / 8, 0xFFB0B0B8);
-        break;
-    case SERRA:
-        ret(x, y + s * 3 / 8, s / 3, s / 4, 0xFF8A5A2B);
-        ret(x + s / 3, y + s * 3 / 8, s * 2 / 3, s / 4, 0xFFC8CCD0);
-        for (int i = 0; i < 5; i++) ret(x + s / 3 + i * s * 2 / 15, y + s * 5 / 8, s / 15 + 1, s / 10, 0xFF9098A0);
-        break;
-    case INVERSOR: {
-        int w = s * 3 / 8;
-        spr(S_REAL, x + s / 8, y + s / 8, w, w * 153 / 100, SEM);
-        spr(S_FESTIM, x + s * 9 / 16, y + s / 8, w, w * 156 / 122, SEM);
-        break;
-    }
-    default:
-        ret(x + s / 4, y, s / 2, s, 0xFF707880);
-        ret(x + s / 4 + s / 20, y + s / 10, s / 2 - s / 10, s * 8 / 10, 0xFF58B0E0);
-        break;
-    }
+    static const int arte[NITENS] = { S_IT_LUPA2, S_IT_MACO, S_IT_LATA, S_IT_ALGEMA, S_IT_SERRA,
+                                      S_IT_INVERSOR, S_IT_CELULAR };
+    int id = arte[it], w = SPR[id].w, h = SPR[id].h, m = w > h ? w : h;
+    w = w * s / m;
+    h = h * s / m;
+    spr(id, x + (s - w) / 2, y + (s - h) / 2, w, h, SEM);
 }
 
 /* animacao de uso do item, t = quadro (0 a ANIM_ITEM) */
@@ -173,11 +142,11 @@ static void painel_item(int it, int val, int t)
         break;
     case LUPA: {
         int sw = tri(t * 3, 40) - 20;
-        spr(S_LUPA, 540 + sw, 300 + sw / 2, 200, 205, SEM);
+        icone(LUPA, 540 + sw, 300 + sw / 2, 220);
         break;
     }
     case CURATIVO:
-        icone(CURATIVO, 520, 400, 240);
+        icone(CURATIVO, 520, 350, 240);
         for (int i = 0; i < 3; i++)
             spr(S_FUMACA, 700 + i * 20 - t / 4, 380 - (t * 2 + i * 45) % 130, 90, 76,
                 alfa(160 - (t * 3 + i * 40) % 160));
@@ -205,52 +174,176 @@ static void painel_item(int it, int val, int t)
     }
     default:
         icone(CELULAR, 500, 270, 280);
-        centro(640, 400, 4, 0xFF203040, (t / 12 & 1) ? "..." : "?");
+        centro(640, 357, 3, 0xFF203040, (t / 12 & 1) ? "..." : "?");
         break;
     }
 }
 
-/* a caixa abre e solta os itens de cada jogador, t = quadro (0 a CX_FIM) */
-static void painel_caixa(const Game *g, int t, const char *eu, const char *outro)
+/* a caixa de balas abre no meio da tela e mostra a carga, t = quadro (0 a BALAS_FIM) */
+static void painel_balas(const Game *g, int t)
 {
-    int tampa = t < 40 ? 0 : t - 40 > 30 ? 30 : t - 40;
-    int sx = t > 15 && t < 40 ? ((t / 3 & 1) ? 3 : -3) : 0;
-    caixa(200, 140, 880, 460, AMARELO);
-    centro(640, 156, 3, AMARELO, "CAIXA DE ITENS");
-    if (t >= 40) {
-        int b = (t - 40) * 2;
-        if (b > 40) b = 40;
-        ret(540 - b + sx, 250 - b / 2, 200 + 2 * b, 110 + b, 0x40F8C848);
+    enum { PCT = 180, BASE = 624, FRENTE = 167, BALA_Y = 131, BALA_W = 25, BALA_H = 49, VAO = 27 };
+    int a = t < BALAS_SURGE ? t * 255 / BALAS_SURGE
+          : t >= BALAS_SOME ? (BALAS_FIM - t) * 255 / (BALAS_FIM - BALAS_SOME) : 255;
+    ret(0, 0, 1280, 720, (alfa(a) & 0xFF000000) | 0x00120D0E);
+
+    /* quadro da caixa: 0 fechada ... 4 aberta; no fim volta ao contrario */
+    int f = 0;
+    if (t >= BALAS_SOME) f = 0;
+    else if (t >= BALAS_FECHA) f = 3 - (t - BALAS_FECHA) / BALAS_PASSO;
+    else if (t >= BALAS_ABERTA) f = 4;
+    else if (t >= BALAS_SURGE) f = 1 + (t - BALAS_SURGE) / BALAS_PASSO;
+    int id = S_CAIXA0 + f;
+    int w = SPR[id].w * PCT / 100, h = SPR[id].h * PCT / 100;
+    int x = 640 - w / 2, y = BASE - h;
+    spr(id, x, y, w, h, alfa(a));
+    if (f != 4) return;
+
+    int reais, festins;
+    game_restantes(g, &reais, &festins);
+    int n = reais + festins, surge = alfa((t - BALAS_ABERTA) * 13);
+    /* agrupadas por cor, para nao entregar a ordem dos cartuchos */
+    for (int i = 0; i < n; i++) {
+        int bx = 640 + (i * VAO - ((n - 1) * VAO + BALA_W) / 2) * PCT / 100;
+        spr(i < reais ? S_BALA_VERM : S_BALA_AZUL, bx, y + BALA_Y * PCT / 100,
+            BALA_W * PCT / 100, BALA_H * PCT / 100, surge);
     }
-    ret(560 + sx, 250, 160, 110, 0xFF8A5A2B);
-    ret(560 + sx, 286, 160, 4, 0xFF5A3A1C);
-    ret(560 + sx, 322, 160, 4, 0xFF5A3A1C);
-    ret(560 + sx, 250, 8, 110, 0xFF5A3A1C);
-    ret(712 + sx, 250, 8, 110, 0xFF5A3A1C);
-    ret(552 + sx + tampa * 5, 232 - tampa, 176, 22, 0xFF6E4620);
-    for (int p = 0; p < 2; p++) {
-        int y0 = 384 + p * 96;
-        txt(224, y0 + 20, 1, TELINHA, p ? outro : eu);
-        for (int k = 0; k < g->cx_n[p]; k++) {
-            int idade = t - (70 + (p * 4 + k) * 8);
-            if (idade < 0) continue;
-            int x = 400 + k * 110, pulo = idade < 12 ? (12 - idade) * 4 : 0;
-            icone(g->cx_item[p][k], x, y0 - pulo, 56);
-            centro(x + 28, y0 + 60, 1, BRANCO, nome_curto[g->cx_item[p][k]]);
+    /* a borda da frente da caixa passa por cima das balas */
+    int fy = FRENTE * PCT / 100;
+    spr_parte(id, 0, FRENTE, SPR[id].w, SPR[id].h - FRENTE, x, y + fy, w, h - fy, SEM);
+
+    char b[32];
+    centro(640, 36, 3, BRANCO, "CAIXA DE BALAS");
+    snprintf(b, sizeof b, "%d %s", reais, reais == 1 ? "VERMELHA" : "VERMELHAS");
+    centro(420, 636, 3, VERMELHO, b);
+    snprintf(b, sizeof b, "%d %s", festins, festins == 1 ? "AZUL" : "AZUIS");
+    centro(860, 636, 3, AZUL, b);
+    centro(640, 696, 1, CINZA, "vermelha = real    azul = festim");
+}
+
+/* tabuleiro de 4 casas no canto esquerdo da mesa (0 1 em cima, 2 3 embaixo);
+   quad_x e quad_y dao o centro de cada casa */
+enum { MESA_X = 160, MESA_Y = 444, MESA_W = 340, MESA_H = 180, MESA_AFASTA = 50 };
+static int quad_x(int q) { static const int x[MAX_ITENS] = { 341, 440, 276, 417 }; return x[q]; }
+static int quad_y(int q) { return q < 2 ? 482 : 570; }
+static int quad_lado(int q) { return q < 2 ? 60 : 74; }   /* a fileira de tras e menor */
+
+static void item_na_casa(int it, int cx, int q)
+{
+    int s = quad_lado(q);
+    icone(it, cx - s / 2, quad_y(q) - s / 2, s);
+}
+
+/* seta cheia: para cima ou para baixo, com a ponta centrada em cx */
+static void seta(int cx, int y, int baixo, uint32_t cor)
+{
+    for (int i = 0; i < 7; i++) {
+        int w = 6 + (baixo ? 6 - i : i) * 5;
+        ret(cx - w / 2, y + i * 4, w, 4, cor);
+    }
+}
+
+/* vai de a ate b conforme t anda de 0 a d, suavizando o comeco e o fim */
+static int vai(int a, int b, int t, int d)
+{
+    int p = t <= 0 ? 0 : t >= d ? 100 : t * 100 / d;
+    return a + (b - a) * (p * p * (300 - 2 * p) / 10000) / 100;
+}
+
+/* mao com o item centrado em (x, y) e escala s/100. base = primeiro sprite da mao
+   (aberta, fundo, dedos); de_cima: o braco sai do alto da tela. it < 0: mao vazia */
+static void mao(int base, int de_cima, int x, int y, int s, int it)
+{
+    int w = 48 * s / 100, h = 112 * s / 100;
+    int mx = x - w / 2, my = y - (de_cima ? 84 : 28) * s / 100;
+    int id = it < 0 ? base : base + 1;
+    /* estica a ultima linha da manga ate a borda da tela */
+    if (de_cima && my > 0) spr_parte(id, 0, 3, 48, 1, mx, 0, w, my + 3 * s / 100, SEM);
+    if (!de_cima && my + h < 724) spr_parte(id, 0, 108, 48, 1, mx, my + 108 * s / 100, w, 720 - my - 108 * s / 100, SEM);
+    spr(id, mx, my, w, h, SEM);
+    if (it < 0) return;
+    int lado = 32 * s / 100;
+    icone(it, x - lado / 2, y - lado / 2, lado);
+    spr(base + 2, mx, my, w, h, SEM);
+}
+
+/* centro da casa q do jogador p na tela da caixa: um tabuleiro de cada lado, espelhados */
+static int vaga_x(int p, int q)
+{
+    return p ? 1280 + MESA_AFASTA - quad_x(q ^ 1) : quad_x(q) - MESA_AFASTA;
+}
+
+/* o bau abre e as maos pegam os itens, um de cada vez; t = quadro (0 a itens_fim) */
+static void painel_itens(const Game *g, int t, const char *eu, const char *outro, int coop)
+{
+    enum { PCT = 140, BASE = 610, BOCA_Y = 455 };
+    int n0 = g->cx_n[0], n1 = g->cx_n[1], total = n0 + n1;
+    int fecha = BAU_ABERTO + total * PEGA + BAU_PAUSA, some = fecha + 5 * BAU_PASSO;
+    int a = t < BAU_SURGE ? t * 255 / BAU_SURGE : t >= some ? (some + BAU_SOME - t) * 255 / BAU_SOME : 255;
+    ret(0, 0, 1280, 720, alfa(a) & 0xFF000000);
+
+    /* quadro do bau: 0 fechado ... 5 aberto */
+    int f = 0;
+    if (t >= some) f = 0;
+    else if (t >= fecha) f = 4 - (t - fecha) / BAU_PASSO;
+    else if (t >= BAU_ABERTO) f = 5;
+    else if (t >= BAU_SURGE) f = 1 + (t - BAU_SURGE) / BAU_PASSO;
+    int id = S_BAU0 + f, w = SPR[id].w * PCT / 100, h = SPR[id].h * PCT / 100;
+    spr(id, 640 - w / 2, BASE - h, w, h, alfa(a));
+    if (t < BAU_ABERTO || t >= some) return;
+
+    /* quadrados dos dois lados, com o que ja estava neles */
+    int vazio[2][MAX_ITENS] = { { 0 } };
+    for (int p = 0; p < 2; p++)
+        for (int k = 0; k < g->cx_n[p]; k++) vazio[p][g->cx_slot[p][k]] = 1;
+    /* a ordem alterna entre os dois jogadores */
+    int vez_p = -1, vez_k = 0, passo = 0, ordem = 0;
+    for (int k = 0; k < MAX_ITENS; k++)
+        for (int p = 0; p < 2; p++) {
+            if (k >= g->cx_n[p]) continue;
+            int d = t - BAU_ABERTO - ordem++ * PEGA;
+            if (d >= 62) vazio[p][g->cx_slot[p][k]] = 0;   /* ja guardado */
+            if (d >= 0 && d < PEGA) { vez_p = p; vez_k = k; passo = d; }
+        }
+    spr(S_MESA, MESA_X - MESA_AFASTA, MESA_Y, MESA_W, MESA_H, SEM);
+    spr(S_MESA_D, 1280 + MESA_AFASTA - MESA_X - MESA_W, MESA_Y, MESA_W, MESA_H, SEM);
+    for (int p = 0; p < 2; p++)
+        for (int q = 0; q < MAX_ITENS; q++)
+            if (g->slot[p][q] && !vazio[p][q]) item_na_casa(g->slot[p][q] - 1, vaga_x(p, q), q);
+    centro(300, 416, 1, AMARELO, eu);
+    centro(980, 416, 1, AMARELO, outro);
+    if (!n0) centro(280, 636, 1, CINZA, "mochila cheia");
+    if (!n1) centro(1000, 636, 1, CINZA, "mochila cheia");
+
+    int nome_item = -1;
+    if (vez_p >= 0) {
+        int p = vez_p, d = passo, it = g->cx_item[p][vez_k];
+        int base = !p ? S_MAO_EU_ABERTA : coop ? S_MAO_OUTRO_ABERTA : S_MAO_PATA_ABERTA;
+        int fora = p ? -220 : 900, mostra = p ? 390 : 330;
+        int q = g->cx_slot[p][vez_k], vx = vaga_x(p, q), vy = quad_y(q);
+        if (d < 18) {                           /* a mao entra no bau */
+            mao(base, p, 640, vai(fora, BOCA_Y, d, 18), 400, -1);
+        } else if (d < 24) {                    /* agarra */
+            mao(base, p, 640, BOCA_Y, 400, it);
+        } else if (d < 52) {                    /* levanta e mostra */
+            int balanco = d >= 40 ? (d / 3 & 1) * 4 : 0;
+            mao(base, p, 640, vai(BOCA_Y, mostra, d - 24, 16) + balanco, vai(400, 540, d - 24, 16), it);
+            if (d >= 34) nome_item = it;
+        } else if (d < 62) {                    /* leva para o lado do dono */
+            mao(base, p, vai(640, vx, d - 52, 10), vai(mostra, vy, d - 52, 10), vai(540, 250, d - 52, 10), it);
+        } else {                                /* solta e sai */
+            mao(base, p, vx, vai(vy, fora, d - 62, 8), 250, -1);
         }
     }
-    int reais, festins;
-    char b[32];
-    game_restantes(g, &reais, &festins);
-    caixa(790, 196, 260, 170, CINZA);
-    txt(806, 204, 2, BRANCO, "CARGA");
-    for (int i = 0; i < reais; i++) spr(S_REAL, 806 + i * 32, 232, 24, 37, SEM);
-    snprintf(b, sizeof b, "%d reais", reais);
-    txt(806, 272, 1, VERMELHO, b);
-    for (int i = 0; i < festins; i++) spr(S_FESTIM, 806 + i * 32, 296, 29, 37, SEM);
-    snprintf(b, sizeof b, "%d festins", festins);
-    txt(806, 336, 1, BRANCO, b);
-    if (t > 60) centro(640, 572, 1, CINZA, "A: continuar");
+
+    ret(430, 12, 420, 62, 0xFF141012);
+    centro(640, 20, 3, AMARELO, "CAIXA DE ITENS");
+    if (nome_item >= 0) {
+        int y = vez_p ? 590 : 90;
+        ret(440, y - 8, 400, 64, 0xFF141012);
+        centro(640, y, 3, BRANCO, nome_curto[nome_item]);
+    }
+    if (t > 60) centro(640, 692, 1, CINZA, "A: pular");
 }
 
 static void fundo_menu(void)
@@ -306,14 +399,14 @@ static void config(const Ui *u)
     spr(S_LUPA, 1050, 360, 120, 123, SEM);
 }
 
-/* uma das telinhas do cenario: rodada e nome (a vida fica na caixa da mesa) */
+/* uma das telinhas do cenario: rodada e nome (a vida e desenhada entre eles) */
 static void telinha(int cx, const char *nome, const Game *g, int p)
 {
     char t[32];
     snprintf(t, sizeof t, "RODADA %d", g->rodada);
-    centro(cx, 292, 2, TELINHA, t);
-    centro(cx, 330, 1, g->vez == p ? AMARELO : CINZA, nome);
-    if (g->preso[p]) centro(cx, 352, 1, AMARELO, "ALGEMADO");
+    centro(cx, 286, 2, TELINHA, t);
+    centro(cx, 316, 1, g->vez == p ? AMARELO : CINZA, nome);
+    if (g->preso[p]) centro(cx, 361, 1, AMARELO, "ALGEMADO");
 }
 
 static void troca(int *a, int *b) { int x = *a; *a = *b; *b = x; }
@@ -325,7 +418,11 @@ static void virar(Game *g)
     for (int i = 0; i < NITENS; i++) troca(&g->item[0][i], &g->item[1][i]);
     troca(&g->preso[0], &g->preso[1]);
     troca(&g->vitorias[0], &g->vitorias[1]);
-    for (int i = 0; i < MAX_ITENS; i++) troca(&g->cx_item[0][i], &g->cx_item[1][i]);
+    for (int i = 0; i < MAX_ITENS; i++) {
+        troca(&g->cx_item[0][i], &g->cx_item[1][i]);
+        troca(&g->cx_slot[0][i], &g->cx_slot[1][i]);
+        troca(&g->slot[0][i], &g->slot[1][i]);
+    }
     troca(&g->cx_n[0], &g->cx_n[1]);
     g->evi_quem = !g->evi_quem;
     g->vez = !g->vez;
@@ -334,14 +431,12 @@ static void virar(Game *g)
     g->vencedor = !g->vencedor;
 }
 
-/* vida de um jogador, logo abaixo do monitor dele. Se p for o alvo, os quadradinhos
+/* vida de um jogador, na tela do monitor dele. Se p for o alvo, os quadradinhos
    perdidos piscam e somem (t = quadro da camera) */
 static void caixa_vida(int cx, const char *nome, const Game *g, int p, int alvo, int dano, int t)
 {
-    enum { Q = 28, G = 5 };
-    int x = cx - VIDA_W / 2, esc = cz >= 150 ? 2 : 1;
-    cspr(S_BRANCO, x, VIDA_Y, VIDA_W, VIDA_H, 0xFF6E5A50);
-    cspr(S_BRANCO, x + 4, VIDA_Y + 4, VIDA_W - 8, VIDA_H - 8, 0xFF0C0A0A);
+    enum { Q = VIDA_Q, G = 5 };
+    int esc = cz >= 150 ? 2 : 1;
     int x0 = cx - (g->vida_max * Q + (g->vida_max - 1) * G) / 2;
     for (int i = 0; i < g->vida_max; i++) {
         uint32_t c = i < g->vida[p] ? 0xFFC8B8A8 : 0xFF2A2222;
@@ -349,7 +444,7 @@ static void caixa_vida(int cx, const char *nome, const Game *g, int p, int alvo,
             if (t >= 75) c = 0xFF2A2222;
             else if (t >= 40) c = (t / 5 & 1) ? 0xFFE03038 : 0xFFC8B8A8;
         }
-        cspr(S_BRANCO, x0 + i * (Q + G), VIDA_Y + 8, Q, Q, c);
+        cspr(S_BRANCO, x0 + i * (Q + G), VIDA_Y, Q, Q, c);
     }
     if (cz >= 150) txt(tx(cx) - letras(nome) * 5 * esc, ty(VIDA_Y - 22), esc, p == alvo ? AMARELO : BRANCO, nome);
 }
@@ -368,8 +463,6 @@ static void jogo(const Ui *original)
     }
     const Ui *u = &visao;
     char eu[40] = "VOCÊ", outro[40] = "COELHO";
-    static const char *acao[NACOES] = { "Atirar no coelho", "Atirar em mim", "Lupa", "Cigarro", "Cerveja",
-                                        "Algema", "Serra", "Inversor", "Celular" };
     static const char *explica[NACOES] = {
         "Tira vida do rival\nse for real.", "Se for festim, você\njoga de novo.",
         "Mostra o próximo\ncartucho.", "Recupera 1 vida.", "Ejeta o cartucho\natual.",
@@ -389,6 +482,7 @@ static void jogo(const Ui *original)
 
     camera(u->cam_anim, camanim && e->ev_alvo == RIVAL ? 1130 : 152);   /* foca em quem levou o tiro */
     cspr(S_CENA, 0, 0, 1280, 720, SEM);
+    cspr(S_MESA, MESA_X, MESA_Y, MESA_W, MESA_H, SEM);
 
     /* coelho */
     if (animando && e->ev_quem == RIVAL && e->ev_alvo == EU) {
@@ -414,11 +508,15 @@ static void jogo(const Ui *original)
         int f = e->ev_real ? quadro : (quadro > 1 ? 0 : quadro);
         arma(f, 640, 720, 145, g->cano);
     } else if (animando && e->ev_quem == EU) {
-        int desce = t < ANIM_IMPACTO ? t * 8 : 256;
-        arma(0, 640, 720 + desce, 145, g->cano);
-        if (atingido) spr(S_FOGO, 440, 380, 400, 370, SEM);
+        /* a boca do cano olha para a tela */
+        int tremor = atingido ? ((t / 3 & 1) ? 12 : -12) : 0;
+        em_pe(S_ARMA_MIM, 640 + tremor, 720, 400, SEM);
+        if (atingido) spr(S_FOGO, 440, 255, 400, 370, SEM);
     } else if (!g->fim && g->vez == EU && !itanim && !camanim) {
-        arma(0, 640, 720, 130, g->cano);
+        /* ao trocar a mira, a arma nova sobe */
+        int sobe = u->mira_t < MIRA_TROCA ? (MIRA_TROCA - u->mira_t) * 22 : 0;
+        if (u->sel_acao == A_SI) em_pe(S_ARMA_MIM, 640, 720 + sobe, 330, SEM);
+        else arma(0, 640, 720 + sobe, 130, g->cano);
     }
     {
         const Game *pv = animando || camanim ? &u->antes : g;     /* a vida so cai quando a camera olha */
@@ -454,24 +552,31 @@ static void jogo(const Ui *original)
         return;
     }
 
-    caixa(900, 568, 372, 144, CINZA);
-    if (g->serrada) txt(916, 576, 1, AMARELO, "CANO SERRADO x2");
-    else if (g->cano) txt(916, 576, 1, CINZA, "cano serrado");
-    snprintf(s, sizeof s, "%s lupa %d  cigarro %d\ncerveja %d  algema %d  serra %d\ninversor %d  celular %d",
-             u->coop ? "Rival:" : "Coelho:", g->item[RIVAL][LUPA], g->item[RIVAL][CURATIVO],
-             g->item[RIVAL][LATA], g->item[RIVAL][ALGEMA], g->item[RIVAL][SERRA],
-             g->item[RIVAL][INVERSOR], g->item[RIVAL][CELULAR]);
-    txt(916, 646, 1, CINZA, s);
-
-    if (!animando && !itanim && !cxanim && !camanim && g->vez == EU) {
-        txt(916, 604, 1, AMARELO, explica[u->sel_acao]);
-        caixa(8, 498, 390, 218, CINZA);
-        for (int a = 0; a < NACOES; a++) {
-            uint32_t cor = a == u->sel_acao ? AMARELO : game_pode(g, a) ? BRANCO : CINZA;
-            if (a < A_ITEM) snprintf(s, sizeof s, "%s",
-                                     u->coop && a == A_OUTRO ? "Atirar no rival" : acao[a]);
-            else snprintf(s, sizeof s, "%s x%d", acao[a], g->item[EU][a - A_ITEM]);
-            txt(24, 503 + a * 23, 2, cor, s);
+    /* os quadrados com os itens */
+    int minha = !animando && !itanim && !cxanim && !camanim && g->vez == EU;
+    if (!animando && !camanim) {
+        for (int q = 0; q < MAX_ITENS; q++) {
+            int marcado = minha && u->nos_itens && q == u->sel_item;
+            if (marcado) spr(S_MESA_SEL0 + q, MESA_X, MESA_Y, MESA_W, MESA_H, SEM);
+            if (g->slot[EU][q]) item_na_casa(g->slot[EU][q] - 1, quad_x(q), q);
+        }
+    }
+    if (minha) {
+        const char *alvo = !u->coop ? "ATIRAR NO COELHO" : lado ? "ATIRAR NO JOGADOR 1" : "ATIRAR NO JOGADOR 2";
+        for (int a = A_OUTRO; a <= A_SI; a++) {
+            int y = 456 + a * 52, ativa = !u->nos_itens && u->sel_acao == a;
+            uint32_t cor = ativa ? AMARELO : CINZA;
+            caixa(804, y, 456, 46, cor);
+            seta(836, y + 9, a == A_SI, cor);
+            txt(868, y + 7, 2, ativa ? AMARELO : BRANCO, a == A_SI ? "ATIRAR EM MIM" : alvo);
+        }
+        if (u->nos_itens) {
+            int tipo = g->slot[EU][u->sel_item] - 1;
+            caixa(8, 630, 260, 86, AMARELO);
+            txt(18, 635, 1, AMARELO, tipo < 0 ? "Vazio" : nome_curto[tipo]);
+            if (tipo >= 0) txt(18, 658, 1, game_pode(g, A_ITEM + tipo) ? BRANCO : CINZA, explica[A_ITEM + tipo]);
+        } else {
+            txt(12, 690, 1, CINZA, "< itens");
         }
     }
     if (u->coop && g->vez == EU && !animando && !camanim) {
@@ -488,11 +593,15 @@ static void jogo(const Ui *original)
             centro(640, 410, 2, AMARELO, s);
         }
     } else if (g->vez == RIVAL && !animando && !camanim) {
-        centro(200, 560, 2, AMARELO, "Vez do coelho...");
+        centro(640, 680, 2, AMARELO, "Vez do coelho...");
     }
 
     if (itanim) painel_item(e->evi_tipo, e->evi_val, u->item_anim);
-    if (cxanim) painel_caixa(e, u->cx_anim, eu, outro);
+    if (cxanim) {
+        int itens = itens_fim(e);
+        if (u->cx_anim < itens) painel_itens(e, u->cx_anim, eu, outro, u->coop);
+        else painel_balas(e, u->cx_anim - itens);
+    }
 }
 
 void ui_draw(const Ui *u)

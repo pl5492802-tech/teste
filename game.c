@@ -57,6 +57,10 @@ static void carregar(Game *g)
             if (soma >= MAX_ITENS) break;
             int it = sorteio(g, NITENS);
             g->item[p][it]++;
+            int q = 0;
+            while (q < MAX_ITENS - 1 && g->slot[p][q]) q++;
+            g->slot[p][q] = it + 1;
+            g->cx_slot[p][g->cx_n[p]] = q;
             g->cx_item[p][g->cx_n[p]++] = it;
         }
     }
@@ -69,6 +73,7 @@ static void nova_rodada(Game *g)
     g->vida_max = 2 + g->rodada;
     g->vida[EU] = g->vida[RIVAL] = g->vida_max;
     memset(g->item, 0, sizeof g->item);
+    memset(g->slot, 0, sizeof g->slot);
     g->preso[EU] = g->preso[RIVAL] = 0;
     g->serrada = g->cano = 0;
     g->vez = EU;
@@ -80,6 +85,7 @@ void game_reset(Game *g, unsigned int seed)
     memset(g, 0, sizeof *g);
     g->seed = seed;
     g->rodada = 1;
+    g->escolhido = -1;
     nova_rodada(g);
 }
 
@@ -112,6 +118,12 @@ static void usar(Game *g, int it)
     int p = g->vez;
     char t[96];
     g->item[p][it]--;
+    /* esvazia o quadrado escolhido; sem escolha (computador), o primeiro com esse item */
+    int q = g->escolhido;
+    if (q < 0 || q >= MAX_ITENS || g->slot[p][q] != it + 1)
+        for (q = 0; q < MAX_ITENS - 1 && g->slot[p][q] != it + 1; q++) {}
+    g->slot[p][q] = 0;
+    g->escolhido = -1;
     g->evi++;
     g->evi_quem = p;
     g->evi_tipo = it;
@@ -223,5 +235,6 @@ int game_rival(const Game *g)
         return A_OUTRO;
     }
     if (reais == festins && game_pode(g, A_ITEM + LATA)) return A_ITEM + LATA;
+    if (game_pode(g, A_ITEM + CELULAR)) return A_ITEM + CELULAR;   /* libera o quadrado */
     return reais >= festins ? A_OUTRO : A_SI;
 }

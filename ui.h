@@ -12,7 +12,28 @@ void txt(int x, int y, int escala, uint32_t argb, const char *s);
 enum { TELA_MENU, TELA_CONFIG, TELA_JOGO };
 enum { M_JOGAR, M_COOP, M_CONFIG, M_SAIR, M_TOTAL };
 enum { C_VELOCIDADE, C_VIBRACAO, C_VOLTAR, C_TOTAL };
-enum { ANIM_FIM = 90, ANIM_IMPACTO = 32, ANIM_ITEM = 96, CX_FIM = 170, CAM_FIM = 120 };
+enum { ANIM_FIM = 90, ANIM_IMPACTO = 32, ANIM_ITEM = 96, CAM_FIM = 120 };
+/* caixa de itens: o bau abre, as maos pegam um item de cada vez, e ele fecha */
+enum {
+    BAU_SURGE = 24, BAU_PASSO = 6,
+    BAU_ABERTO = BAU_SURGE + 5 * BAU_PASSO,
+    PEGA = 70,                         /* quadros para pegar um item */
+    BAU_PAUSA = 60, BAU_SOME = 18,
+    MIRA_TROCA = 12,                   /* quadros para virar a arma */
+};
+/* a caixa de itens vem primeiro; depois dela, a de balas */
+static inline int itens_fim(const Game *g)
+{
+    return BAU_ABERTO + (g->cx_n[0] + g->cx_n[1]) * PEGA + BAU_PAUSA + 5 * BAU_PASSO + BAU_SOME;
+}
+/* caixa de balas, em quadros (60 por segundo): aparece, abre, fica 15 s aberta, fecha e some */
+enum {
+    BALAS_SURGE = 30, BALAS_PASSO = 6,
+    BALAS_ABERTA = BALAS_SURGE + 3 * BALAS_PASSO,
+    BALAS_FECHA = BALAS_ABERTA + 15 * 60,
+    BALAS_SOME = BALAS_FECHA + 4 * BALAS_PASSO,
+    BALAS_FIM = BALAS_SOME + 30,
+};
 
 typedef struct {
     int tela, sel_menu, sel_config, sel_acao;
@@ -22,6 +43,8 @@ typedef struct {
     int anim;                          /* quadro da animacao do tiro, -1 sem */
     Game g, antes;                     /* antes: o que se ve durante o tiro */
     uint32_t quadro;
+    int nos_itens, sel_item;           /* escolhendo item nos quadrados, e qual */
+    int mira_t;                        /* quadros desde a ultima troca de mira */
 } Ui;
 
 void ui_draw(const Ui *u);

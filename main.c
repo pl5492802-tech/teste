@@ -9,7 +9,7 @@
 #include "xsdk/present.h"
 #include "xsdk/text.h"
 
-static Ui u = { .velocidade = 1, .vibracao = 1, .anim = -1 };
+static Ui u = { .velocidade = 1, .vibracao = 1, .anim = -1, .item_anim = -1, .cx_anim = -1, .cam_anim = -1 };
 
 static int ler(int n, uint16_t *botoes)
 {
@@ -43,7 +43,8 @@ static void comecar(int coop)
     game_reset(&u.g, u.quadro);       /* o momento do botao sorteia a partida */
     u.coop = u.g.duelo = coop;
     u.sel_acao = u.espiando = 0;
-    u.anim = -1;
+    u.anim = u.item_anim = u.cx_anim = u.cam_anim = -1;
+    u.cx_vista = 0;                   /* a primeira caixa abre ao comecar */
     u.tela = TELA_JOGO;
 }
 
@@ -61,6 +62,8 @@ static void agir(int acao)
     if (u.g.ev != antes.ev) {
         u.antes = antes;
         u.anim = 0;
+    } else if (u.g.evi != antes.evi) {
+        u.item_anim = 0;
     }
 }
 
@@ -87,7 +90,7 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
             u.tela = TELA_MENU;
     } else if (qualquer & INPUT_GAMEPAD_BACK) {
         u.tela = TELA_MENU;
-        u.anim = -1;
+        u.anim = u.item_anim = u.cx_anim = u.cam_anim = -1;
         parar_vibracao();
     } else if (u.anim >= 0) {
         u.anim++;
@@ -96,8 +99,27 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
         if (u.anim == ANIM_IMPACTO + 20) parar_vibracao();
         if (u.anim >= ANIM_FIM) {
             u.anim = -1;
+            if (u.g.ev_real) u.cam_anim = 0;   /* tiro real: a camera vai ver a vida na mesa */
             *espera = 0;
         }
+    } else if (u.cam_anim >= 0) {
+        if (++u.cam_anim >= CAM_FIM) {
+            u.cam_anim = -1;
+            *espera = 0;
+        }
+    } else if (u.item_anim >= 0) {
+        if (++u.item_anim >= ANIM_ITEM) {
+            u.item_anim = -1;
+            *espera = 0;
+        }
+    } else if (u.cx_anim >= 0) {
+        if (++u.cx_anim >= CX_FIM || (u.cx_anim > 60 && (qualquer & INPUT_GAMEPAD_A))) {
+            u.cx_anim = -1;
+            *espera = 0;
+        }
+    } else if (u.cx_vista != u.g.cx) {
+        u.cx_vista = u.g.cx;            /* caixa nova: abre antes de continuar */
+        u.cx_anim = 0;
     } else if (u.g.fim) {
         if (qualquer & INPUT_GAMEPAD_A) comecar(u.coop);
         if (qualquer & INPUT_GAMEPAD_B) u.tela = TELA_MENU;

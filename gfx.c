@@ -100,9 +100,9 @@ void gfx_frame(int x, int y)
     tela_h = (float)(720 + 2 * y);
 }
 
-void spr(int id, int x, int y, int w, int h, uint32_t argb)
+static void quad(float u0, float v0, float u1, float v1, int x, int y, int w, int h, uint32_t argb)
 {
-    if (id < 0 || id >= S_TOTAL || w <= 0 || h <= 0) return;
+    if (w <= 0 || h <= 0) return;
     if (usados == POR_BLOCO) {
         /* so reescreve um bloco depois que a GPU passou por ele */
         cercas[bloco] = xsdk_gpu_fence();
@@ -112,10 +112,6 @@ void spr(int id, int x, int y, int w, int h, uint32_t argb)
             xsdk_log_write("jogo: a GPU demorou");
     }
     float l = (float)(x + ox) - 0.5f, t = (float)(y + oy) - 0.5f, r = l + w, b = t + h;
-    /* o branco e amostrado por dentro, para a borda nao ficar transparente */
-    float m = id == S_BRANCO ? 2.0f : 0.0f;
-    float u0 = (SPR[id].x + m) / ATLAS_W, v0 = (SPR[id].y + m) / ATLAS_H;
-    float u1 = (SPR[id].x + SPR[id].w - m) / ATLAS_W, v1 = (SPR[id].y + SPR[id].h - m) / ATLAS_H;
     const float q[CANTOS][FLOATS] = {
         { l, t, u0, v0 }, { r, t, u1, v0 }, { l, b, u0, v1 },
         { l, b, u0, v1 }, { r, t, u1, v0 }, { r, b, u1, v1 } };
@@ -141,6 +137,23 @@ void spr(int id, int x, int y, int w, int h, uint32_t argb)
     xsdk_gpu_invalidate(endereco, SPRITE_BYTES);
     xsdk_gpu_set_vertices(0, endereco, SPRITE_BYTES);
     xsdk_gpu_draw(XSDK_PRIMITIVE_TRIANGLE_LIST, CANTOS);
+}
+
+void spr(int id, int x, int y, int w, int h, uint32_t argb)
+{
+    if (id < 0 || id >= S_TOTAL) return;
+    /* o branco e amostrado por dentro, para a borda nao ficar transparente */
+    float m = id == S_BRANCO ? 2.0f : 0.0f;
+    quad((SPR[id].x + m) / ATLAS_W, (SPR[id].y + m) / ATLAS_H,
+         (SPR[id].x + SPR[id].w - m) / ATLAS_W, (SPR[id].y + SPR[id].h - m) / ATLAS_H, x, y, w, h, argb);
+}
+
+/* desenha so um pedaco (sx, sy, sw, sh, em pixels do sprite) */
+void spr_parte(int id, int sx, int sy, int sw, int sh, int x, int y, int w, int h, uint32_t argb)
+{
+    if (id < 0 || id >= S_TOTAL) return;
+    quad((float)(SPR[id].x + sx) / ATLAS_W, (float)(SPR[id].y + sy) / ATLAS_H,
+         (float)(SPR[id].x + sx + sw) / ATLAS_W, (float)(SPR[id].y + sy + sh) / ATLAS_H, x, y, w, h, argb);
 }
 
 void txt(int x, int y, int escala, uint32_t argb, const char *s)

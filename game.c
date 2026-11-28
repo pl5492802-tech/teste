@@ -2,7 +2,7 @@
 #include <string.h>
 #include "game.h"
 
-static const char *nome_item[NITENS] = { "a lupa", "o curativo", "a lata", "a algema", "a serra" };
+static const char *nome_item[NITENS] = { "a lupa", "o cigarro", "a cerveja", "a algema", "a serra", "o inversor", "o celular" };
 
 static int sorteio(Game *g, int n)
 {
@@ -46,12 +46,20 @@ static void carregar(Game *g)
     }
     g->pos = 0;
     g->visto = -1;
-    for (int p = 0; p < 2; p++)
-        for (int k = 0; k < g->rodada; k++) {
+    g->cel_pos = -1;
+    g->cx++;                         /* abre a caixa de itens */
+    int n = 2 + sorteio(g, 3);       /* os dois recebem a mesma quantidade */
+    for (int p = 0; p < 2; p++) {
+        g->cx_n[p] = 0;
+        for (int k = 0; k < n; k++) {
             int soma = 0;
             for (int i = 0; i < NITENS; i++) soma += g->item[p][i];
-            if (soma < MAX_ITENS) g->item[p][sorteio(g, NITENS)]++;
+            if (soma >= MAX_ITENS) break;
+            int it = sorteio(g, NITENS);
+            g->item[p][it]++;
+            g->cx_item[p][g->cx_n[p]++] = it;
         }
+    }
     snprintf(t, sizeof t, "Nova carga: %d reais e %d festins.", reais, g->total - reais);
     diz(g, t);
 }
@@ -62,7 +70,7 @@ static void nova_rodada(Game *g)
     g->vida[EU] = g->vida[RIVAL] = g->vida_max;
     memset(g->item, 0, sizeof g->item);
     g->preso[EU] = g->preso[RIVAL] = 0;
-    g->serrada = 0;
+    g->serrada = g->cano = 0;
     g->vez = EU;
     carregar(g);
 }
@@ -104,6 +112,10 @@ static void usar(Game *g, int it)
     int p = g->vez;
     char t[96];
     g->item[p][it]--;
+    g->evi++;
+    g->evi_quem = p;
+    g->evi_tipo = it;
+    g->evi_val = g->bala[g->pos];
     if (g->duelo) snprintf(t, sizeof t, "%s usou %s.", jogador(p), nome_item[it]);
     else snprintf(t, sizeof t, "%s %s.", p == EU ? "Você usou" : "O coelho usou", nome_item[it]);
     diz(g, t);
@@ -122,9 +134,22 @@ static void usar(Game *g, int it)
         if (g->pos == g->total) carregar(g);
     } else if (it == ALGEMA) {
         g->preso[!p] = 1;
+    } else if (it == INVERSOR) {
+        g->bala[g->pos] = !g->bala[g->pos];
+        if (g->visto >= 0) g->visto = !g->visto;
+        diz(g, "O cartucho atual foi invertido.");
+    } else if (it == CELULAR) {
+        int resta = g->total - g->pos, k = resta > 1 ? 1 + sorteio(g, resta - 1) : 0;
+        g->cel_pos = g->pos + k;
+        g->cel_val = g->bala[g->cel_pos];
+        if (g->duelo) diz(g, "Segure Y para espiar.");
+        else if (p == EU) {
+            snprintf(t, sizeof t, "O cartucho %d é %s.", k + 1, g->cel_val ? "REAL" : "FESTIM");
+            diz(g, t);
+        }
     } else {
-        g->serrada = 1;
-        diz(g, "O próximo disparo real tira 2 vidas.");
+        g->serrada = g->cano = 1;
+        diz(g, "Cano serrado: o próximo disparo real tira 2 vidas.");
     }
 }
 
@@ -188,7 +213,10 @@ int game_rival(const Game *g)
     if (!reais) certo = 0;
     if (game_pode(g, A_ITEM + CURATIVO)) return A_ITEM + CURATIVO;
     if (certo < 0 && game_pode(g, A_ITEM + LUPA)) return A_ITEM + LUPA;
-    if (certo == 0) return A_SI;
+    if (certo == 0) {
+        if (game_pode(g, A_ITEM + INVERSOR) && (g->pos & 1)) return A_ITEM + INVERSOR;
+        return A_SI;
+    }
     if (certo == 1) {
         if (game_pode(g, A_ITEM + ALGEMA) && g->total - g->pos > 1) return A_ITEM + ALGEMA;
         if (g->vida[EU] > 1 && game_pode(g, A_ITEM + SERRA)) return A_ITEM + SERRA;

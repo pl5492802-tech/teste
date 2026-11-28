@@ -13,7 +13,7 @@ static void caixa(int x, int y, int w, int h, uint32_t borda)
 }
 
 /* camera da cena: foco (cxx, cyy) com zoom cz em porcentagem; so a cena usa, o HUD nao */
-enum { PX = 24, PY = 394, PW = 380, PH = 100, PANEL_CX = PX + PW / 2, PANEL_CY = PY + PH / 2 };
+enum { VIDA_Y = 400, VIDA_W = 200, VIDA_H = 44, FOCO_Y = VIDA_Y + VIDA_H / 2 };   /* caixa de vida sob cada monitor */
 static int cz = 100, cxx = 640, cyy = 360;
 
 static int tx(int x) { return (x - cxx) * cz / 100 + 640; }
@@ -29,8 +29,8 @@ static void cspr_parte(int id, int sx, int sy, int sw, int sh, int x, int y, int
     spr_parte(id, sx, sy, sw, sh, tx(x), ty(y), tx(x + w) - tx(x), ty(y + h) - ty(y), cor);
 }
 
-/* t = quadro da camera (0 a CAM_FIM) ou -1: vai ate a caixa da mesa, espera e volta */
-static void camera(int t)
+/* t = quadro da camera (0 a CAM_FIM) ou -1: centraliza em (fx, FOCO_Y), espera e volta */
+static void camera(int t, int fx)
 {
     if (t < 0) {
         cz = 100; cxx = 640; cyy = 360;
@@ -38,9 +38,9 @@ static void camera(int t)
     }
     int p = t < 30 ? t * 100 / 30 : t < CAM_FIM - 30 ? 100 : (CAM_FIM - t) * 100 / 30;
     int e = p * p * (300 - 2 * p) / 10000;      /* suaviza o comeco e o fim */
-    cz = 100 + 120 * e / 100;
-    cxx = 640 + (PANEL_CX - 640) * e / 100;
-    cyy = 360 + (PANEL_CY - 360) * e / 100;
+    cz = 100 + 140 * e / 100;
+    cxx = 640 + (fx - 640) * e / 100;
+    cyy = 360 + (FOCO_Y - 360) * e / 100;
 }
 
 /* sprite centrado em cx, apoiado em base, ampliado em porcentagem */
@@ -334,26 +334,24 @@ static void virar(Game *g)
     g->vencedor = !g->vencedor;
 }
 
-/* caixa no canto esquerdo da mesa: a vida de cada um. alvo/dano/t: quadradinhos que piscam e somem */
-static void painel_mesa(const Game *g, const char *eu, const char *outro, int alvo, int dano, int t)
+/* vida de um jogador, logo abaixo do monitor dele. Se p for o alvo, os quadradinhos
+   perdidos piscam e somem (t = quadro da camera) */
+static void caixa_vida(int cx, const char *nome, const Game *g, int p, int alvo, int dano, int t)
 {
     enum { Q = 28, G = 5 };
-    int esc = cz >= 150 ? 2 : 1;
-    cspr(S_BRANCO, PX, PY, PW, PH, 0xFF6E5A50);
-    cspr(S_BRANCO, PX + 5, PY + 5, PW - 10, PH - 10, 0xFF0C0A0A);
-    cspr(S_BRANCO, PX + PW / 2 - 1, PY + 10, 3, PH - 20, 0xFF8A7868);
-    for (int p = 0; p < 2; p++) {
-        int x0 = PX + 15 + p * (PW / 2);
-        txt(tx(x0), ty(PY + 10), esc, 0xFFC8B8A8, p ? outro : eu);
-        for (int i = 0; i < g->vida_max; i++) {
-            uint32_t c = i < g->vida[p] ? 0xFFC8B8A8 : 0xFF2A2222;
-            if (p == alvo && i >= g->vida[p] - dano && i < g->vida[p]) {
-                if (t >= 75) c = 0xFF2A2222;
-                else if (t >= 40) c = (t / 5 & 1) ? 0xFFE03038 : 0xFFC8B8A8;
-            }
-            cspr(S_BRANCO, x0 + i * (Q + G), PY + 54, Q, Q, c);
+    int x = cx - VIDA_W / 2, esc = cz >= 150 ? 2 : 1;
+    cspr(S_BRANCO, x, VIDA_Y, VIDA_W, VIDA_H, 0xFF6E5A50);
+    cspr(S_BRANCO, x + 4, VIDA_Y + 4, VIDA_W - 8, VIDA_H - 8, 0xFF0C0A0A);
+    int x0 = cx - (g->vida_max * Q + (g->vida_max - 1) * G) / 2;
+    for (int i = 0; i < g->vida_max; i++) {
+        uint32_t c = i < g->vida[p] ? 0xFFC8B8A8 : 0xFF2A2222;
+        if (p == alvo && i >= g->vida[p] - dano && i < g->vida[p]) {
+            if (t >= 75) c = 0xFF2A2222;
+            else if (t >= 40) c = (t / 5 & 1) ? 0xFFE03038 : 0xFFC8B8A8;
         }
+        cspr(S_BRANCO, x0 + i * (Q + G), VIDA_Y + 8, Q, Q, c);
     }
+    if (cz >= 150) txt(tx(cx) - letras(nome) * 5 * esc, ty(VIDA_Y - 22), esc, p == alvo ? AMARELO : BRANCO, nome);
 }
 
 static void jogo(const Ui *original)
@@ -389,7 +387,7 @@ static void jogo(const Ui *original)
         snprintf(outro, sizeof outro, "JOGADOR %d  (%d)", 2 - lado, g->vitorias[RIVAL]);
     }
 
-    camera(u->cam_anim);
+    camera(u->cam_anim, camanim && e->ev_alvo == RIVAL ? 1130 : 152);   /* foca em quem levou o tiro */
     cspr(S_CENA, 0, 0, 1280, 720, SEM);
 
     /* coelho */
@@ -425,9 +423,11 @@ static void jogo(const Ui *original)
     {
         const Game *pv = animando || camanim ? &u->antes : g;     /* a vida so cai quando a camera olha */
         int dano = camanim && e->ev_real ? (u->antes.serrada ? 2 : 1) : 0;
-        painel_mesa(pv, eu, outro, camanim ? e->ev_alvo : -1, dano, u->cam_anim);
+        int al = camanim ? e->ev_alvo : -1;
+        caixa_vida(152, eu, pv, EU, al, dano, u->cam_anim);
+        caixa_vida(1130, outro, pv, RIVAL, al, dano, u->cam_anim);
     }
-    camera(-1);
+    camera(-1, 640);
     if (atingido && e->ev_alvo == EU) spr(S_BRANCO, 0, 0, 1280, 720, 0x70D00000);
 
     /* mensagem do alto */
@@ -468,7 +468,6 @@ static void jogo(const Ui *original)
         caixa(8, 498, 390, 218, CINZA);
         for (int a = 0; a < NACOES; a++) {
             uint32_t cor = a == u->sel_acao ? AMARELO : game_pode(g, a) ? BRANCO : CINZA;
-            if (a == u->sel_acao) spr(S_BRANCO, 14, 500 + a * 23, 378, 23, 0xFF503818);
             if (a < A_ITEM) snprintf(s, sizeof s, "%s",
                                      u->coop && a == A_OUTRO ? "Atirar no rival" : acao[a]);
             else snprintf(s, sizeof s, "%s x%d", acao[a], g->item[EU][a - A_ITEM]);

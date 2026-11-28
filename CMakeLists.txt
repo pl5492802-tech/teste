@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.25)
+project(default C)
+add_executable(default main.c game.c)
+set_target_properties(default PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
+xsdk_add_xex(default)

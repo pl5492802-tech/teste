@@ -364,6 +364,7 @@ static void menu(const Ui *u)
         "Velocidade do coelho e vibração", "Voltar ao Aurora" };
     fundo_menu();
     spr(S_LOGO, 40, 30, 642, 224, SEM);
+    txt(48, 266, 2, AMARELO, "created by redzin");
     em_pe(S_COELHO, 250, 580, 130, SEM);
     em_pe(u->sel_menu == M_SAIR ? S_CARA3 : S_CARA5, 540, 560, 130, SEM);
     spr(S_BRANCO, 80, 578, 620, 22, 0xFF4A2C1C);
@@ -384,15 +385,18 @@ static void menu(const Ui *u)
 static void config(const Ui *u)
 {
     static const char *vel[3] = { "Lenta", "Normal", "Rápida" };
-    char t[3][64];
+    static const char *vol[4] = { "Desligado", "Baixo", "Médio", "Alto" };
+    char t[C_TOTAL][64];
     fundo_menu();
-    centro(640, 90, 4, BRANCO, "CONFIGURAÇÕES");
-    snprintf(t[0], 64, "Coelho:  < %s >", vel[u->velocidade]);
-    snprintf(t[1], 64, "Vibração:  < %s >", u->vibracao ? "Ligada" : "Desligada");
-    snprintf(t[2], 64, "Voltar");
+    centro(640, 70, 4, BRANCO, "CONFIGURAÇÕES");
+    snprintf(t[C_VELOCIDADE], 64, "Coelho:  < %s >", vel[u->velocidade]);
+    snprintf(t[C_VIBRACAO], 64, "Vibração:  < %s >", u->vibracao ? "Ligada" : "Desligada");
+    snprintf(t[C_MUSICA], 64, "Música:  < %s >", vol[u->musica]);
+    snprintf(t[C_EFEITOS], 64, "Efeitos:  < %s >", vol[u->efeitos]);
+    snprintf(t[C_VOLTAR], 64, "Voltar");
     for (int i = 0; i < C_TOTAL; i++) {
-        caixa(340, 240 + i * 110, 600, 80, i == u->sel_config ? AMARELO : CINZA);
-        centro(640, 260 + i * 110, 2, i == u->sel_config ? AMARELO : BRANCO, t[i]);
+        caixa(340, 160 + i * 92, 600, 68, i == u->sel_config ? AMARELO : CINZA);
+        centro(640, 176 + i * 92, 2, i == u->sel_config ? AMARELO : BRANCO, t[i]);
     }
     centro(640, 650, 1, CINZA, "Esquerda/direita: mudar   B: voltar");
     em_pe(S_CARA1, 170, 520, 130, SEM);

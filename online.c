@@ -89,7 +89,7 @@ static int valid_pass(const char *p)
     if (!p || strlen(p) != ONLINE_PASS_LEN) return 0;
     for (i = 0; i < ONLINE_PASS_LEN; i++) {
         char c = p[i];
-        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) return 0;
+        if (c < 33 || c > 126) return 0;   /* so caracteres visiveis, sem espaco/quebra de linha */
     }
     return 1;
 }

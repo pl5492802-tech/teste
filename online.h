@@ -8,6 +8,14 @@ extern "C" {
 #define ONLINE_PASS_LEN 6      /* tamanho fixo da senha (letras e numeros) */
 #define ONLINE_PORT 7777       /* porta padrao (TCP do jogo + UDP de descoberta) */
 
+/* Usadas pelo main.c do jogo. Se o seu online.h original tinha outros valores, ajuste aqui. */
+#ifndef ONLINE_CHARS
+#define ONLINE_CHARS "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   /* caracteres permitidos na senha */
+#endif
+#ifndef ONLINE_LINE_MAX
+#define ONLINE_LINE_MAX 4096   /* tamanho do buffer para online_poll */
+#endif
+
 typedef struct Online {
     int inited;
     int is_host;

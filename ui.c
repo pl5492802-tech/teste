@@ -358,10 +358,10 @@ static void fundo_menu(void)
 
 static void menu(const Ui *u)
 {
-    static const int botao[M_TOTAL] = { S_BOTAO0, S_BOTAO1, S_BOTAO2, S_BOTAO3 };
     static const char *dica[M_TOTAL] = {
         "Um jogador contra o coelho", "Jogador 1 contra Jogador 2, um controle para cada",
-        "Velocidade do coelho e vibração", "Voltar ao Aurora" };
+        "Jogar pela internet", "Velocidade do coelho e vibração", "Voltar ao Aurora" };
+    static const char *rotulo[M_TOTAL] = { "JOGAR", "DOIS JOGADORES", "ONLINE", "CONFIGURACOES", "SAIR" };
     fundo_menu();
     spr(S_LOGO, 40, 30, 642, 224, SEM);
     em_pe(S_COELHO, 250, 580, 130, SEM);
@@ -372,10 +372,9 @@ static void menu(const Ui *u)
         spr(S_REAL, 730 + i * 55, 190, 50, 79, SEM);
     }
     for (int i = 0; i < M_TOTAL; i++) {
-        int w = i == u->sel_menu ? 340 : 300, h = SPR[botao[i]].h * w / SPR[botao[i]].w;
-        int y = 150 + i * 115;
-        if (i == u->sel_menu) spr(S_BRANCO, 1070 - w / 2 - 6, y - 6, w + 12, h + 12, AMARELO);
-        spr(botao[i], 1070 - w / 2, y, w, h, i == u->sel_menu ? SEM : 0xFFA0A0A0);
+        int y = 238 + i * 76;
+        caixa(850, y, 390, 64, i == u->sel_menu ? AMARELO : CINZA);
+        centro(1045, y + 20, 2, i == u->sel_menu ? AMARELO : BRANCO, rotulo[i]);
     }
     centro(640, 640, 2, BRANCO, dica[u->sel_menu]);
     centro(640, 688, 1, CINZA, "Direcional: escolher   A: confirmar");
@@ -604,9 +603,68 @@ static void jogo(const Ui *original)
     }
 }
 
+/* texto do campo com o cursor entre colchetes: [X] */
+static void com_cursor(char *out, size_t cap, const char *txt, int n, int pos, char atual, int pontos)
+{
+    size_t k = 0;
+    for (int i = 0; i < n && k + 6 < cap; i++) {
+        if (pontos && i > 0 && i % 3 == 0) out[k++] = '.';
+        if (i == pos) { out[k++] = '['; out[k++] = atual; out[k++] = ']'; }
+        else out[k++] = txt[i];
+    }
+    out[k] = 0;
+}
+
+static void online_tela(const Ui *u)
+{
+    fundo_menu();
+    centro(640, 105, 4, BRANCO, "BUCKSHOT ONLINE");
+    if (u->tela == TELA_ONLINE) {
+        const char *op[3] = { "CRIAR SALA", "ENTRAR NA SALA", "VOLTAR" };
+        for (int i=0;i<3;i++) {
+            caixa(350, 245+i*105, 580, 76, i==u->online_sel ? AMARELO : CINZA);
+            centro(640, 270+i*105, 2, i==u->online_sel ? AMARELO : BRANCO, op[i]);
+        }
+        centro(640, 650, 1, CINZA, "A: confirmar   B: voltar");
+    } else if (u->tela == TELA_ONLINE_IP) {
+        char linha[48];
+        com_cursor(linha, sizeof linha, u->online_ip, 12, u->online_pos, u->online_ip[u->online_pos], 1);
+        centro(640, 230, 2, BRANCO, "IP DE QUEM CRIOU A SALA");
+        centro(640, 300, 4, AMARELO, linha);
+        centro(640, 400, 2, BRANCO, "CIMA/BAIXO: numero   ESQ/DIR: posicao");
+        centro(640, 445, 2, BRANCO, "A: avancar   B: voltar");
+        centro(640, 520, 2, CINZA, "Cada grupo vai de 000 a 255");
+    } else if (u->tela == TELA_ONLINE_CODE) {
+        char linha[48];
+        static const char chars[] = ONLINE_CHARS;
+        com_cursor(linha, sizeof linha, u->online_code, 6, u->online_pos, chars[u->online_char], 0);
+        centro(640, 230, 2, BRANCO, u->online_modo ? "DIGITE A SENHA DA SALA" : "DEFINA A SENHA DA SALA");
+        centro(640, 300, 4, AMARELO, linha);
+        centro(640, 400, 2, BRANCO, "CIMA/BAIXO: letra   ESQ/DIR: posicao");
+        centro(640, 445, 2, BRANCO, "A: confirmar   B: voltar");
+        centro(640, 520, 2, CINZA, u->online_modo ? "Aperte A no ultimo caractere para conectar"
+                                                   : "Aperte A no ultimo caractere para abrir a sala");
+    } else {
+        char linha[80];
+        if (u->online_status < 0) {
+            centro(640, 280, 3, AMARELO, "FALHA NA CONEXAO");
+            centro(640, 370, 2, BRANCO, "Confira o IP, a senha e a porta no roteador");
+            centro(640, 470, 2, CINZA, "A: voltar");
+        } else {
+            snprintf(linha, sizeof linha, "SENHA: %.6s", u->online_code);
+            centro(640, 280, 4, AMARELO, linha);
+            centro(640, 370, 2, BRANCO, "Aguardando o outro jogador...");
+            centro(640, 430, 2, CINZA, "Libere a porta TCP 27840 no roteador para este Xbox");
+            centro(640, 470, 2, CINZA, "e passe a senha e o IP publico (site qual meu ip)");
+            centro(640, 540, 2, CINZA, "B: cancelar");
+        }
+    }
+}
+
 void ui_draw(const Ui *u)
 {
     if (u->tela == TELA_MENU) menu(u);
     else if (u->tela == TELA_CONFIG) config(u);
+    else if (u->tela == TELA_ONLINE || u->tela == TELA_ONLINE_IP || u->tela == TELA_ONLINE_CODE || u->tela == TELA_ONLINE_WAIT) online_tela(u);
     else jogo(u);
 }

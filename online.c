@@ -1,3 +1,8 @@
+#ifndef _XBOX
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200112L
+#endif
+#endif
 #include "online.h"
 #include <stdio.h>
 #include <string.h>
@@ -5,106 +10,214 @@
 
 #ifdef _XBOX
 #include <winsock2.h>
-#include <ws2tcpip.h>
 #include <xtl.h>
 #define close_socket closesocket
+typedef int slen_t;
+#define WOULD_BLOCK() (WSAGetLastError() == WSAEWOULDBLOCK)
+#define IN_PROGRESS() (WSAGetLastError() == WSAEWOULDBLOCK)
+#define MSG_NOSIGNAL 0
 #else
 #include <sys/types.h>
 #include <sys/socket.h>
-#include <netdb.h>
+#include <sys/select.h>
+#include <sys/time.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <signal.h>
 #define SOCKET int
 #define INVALID_SOCKET (-1)
-#define SOCKET_ERROR (-1)
 #define close_socket close
+typedef socklen_t slen_t;
+#define WOULD_BLOCK() (errno == EAGAIN || errno == EWOULDBLOCK)
+#define IN_PROGRESS() (errno == EINPROGRESS)
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
 #endif
 
-static int send_all(int fd, const char *p, unsigned n) {
-    while (n) {
-        int k = send(fd, p, (int)n, 0);
-        if (k <= 0) return 0;
-        p += k; n -= (unsigned)k;
-    }
-    return 1;
-}
-static int connect_to(Online *o, const char *host, unsigned short port) {
-    char service[8]; struct addrinfo hints, *ai=0, *it; SOCKET s=INVALID_SOCKET;
-    snprintf(service,sizeof service,"%u",(unsigned)port);
-    memset(&hints,0,sizeof hints); hints.ai_socktype=SOCK_STREAM; hints.ai_family=AF_UNSPEC;
-    if (getaddrinfo(host,service,&hints,&ai)!=0) return 0;
-    for (it=ai; it; it=it->ai_next) {
-        s=socket(it->ai_family,it->ai_socktype,it->ai_protocol);
-        if (s==INVALID_SOCKET) continue;
-        if (connect(s,it->ai_addr,(int)it->ai_addrlen)==0) break;
-        close_socket(s); s=INVALID_SOCKET;
-    }
-    freeaddrinfo(ai); if (s==INVALID_SOCKET) return 0;
-    o->socket_fd=(int)s; o->connected=1; return 1;
-}
-static void set_nonblocking(Online *o) {
+#define CONNECT_MS 6000     /* tempo maximo para conectar no host */
+#define AUTH_MS 4000        /* tempo maximo esperando o "OK" do host */
+#define AUTH_POLLS 600      /* ~10 s a 60 quadros/s para o host receber a senha */
+
+static void set_nonblocking(int fd)
+{
 #ifdef _XBOX
-    { u_long nb=1; ioctlsocket(o->socket_fd,FIONBIO,&nb); }
+    u_long nb = 1; ioctlsocket((SOCKET)fd, FIONBIO, &nb);
 #else
-    { int flags=fcntl(o->socket_fd,F_GETFL,0); if(flags>=0) fcntl(o->socket_fd,F_SETFL,flags|O_NONBLOCK); }
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 #endif
 }
-int online_init(Online *o) {
-    if(!o) return 0; memset(o,0,sizeof *o); o->socket_fd=-1;
-#ifdef _XBOX
-    { WSADATA wd; if(WSAStartup(MAKEWORD(2,2),&wd)!=0) return 0; }
-#endif
+
+/* espera o socket ficar legivel (for_write=0) ou gravavel (for_write=1) */
+static int wait_fd(int fd, int for_write, int ms)
+{
+    fd_set s; struct timeval tv;
+    FD_ZERO(&s); FD_SET((SOCKET)fd, &s);
+    tv.tv_sec = ms / 1000; tv.tv_usec = (ms % 1000) * 1000;
+    return select(fd + 1, for_write ? 0 : &s, for_write ? &s : 0, 0, &tv) > 0;
+}
+
+static int send_all(int fd, const char *p, unsigned n)
+{
+    while (n) {
+        int k = send((SOCKET)fd, p, (int)n, MSG_NOSIGNAL);
+        if (k > 0) { p += k; n -= (unsigned)k; continue; }
+        if (k < 0 && WOULD_BLOCK()) { if (!wait_fd(fd, 1, 2000)) return 0; continue; }
+        return 0;
+    }
     return 1;
 }
-void online_close(Online *o) {
-    if(!o) return; if(o->connected) close_socket(o->socket_fd);
-    o->connected=0; o->socket_fd=-1;
+
+/* le uma linha do outro jogador: 1 = linha completa, 0 = sem dados ainda, -1 = erro/fechou */
+static int poll_line(Online *o, char *line, unsigned cap)
+{
+    char c; int n;
+    if (o->socket_fd < 0 || !line || cap < 2) return -1;
+    for (;;) {
+        n = recv((SOCKET)o->socket_fd, &c, 1, 0);
+        if (n == 0) return -1;
+        if (n < 0) return WOULD_BLOCK() ? 0 : -1;
+        if (c == '\r') continue;
+        if (c == '\n') {
+            unsigned k = o->rx_len; if (k >= cap) k = cap - 1;
+            memcpy(line, o->rx, k); line[k] = 0; o->rx_len = 0; return 1;
+        }
+        if (o->rx_len + 1 < sizeof o->rx) o->rx[o->rx_len++] = c; else return -1;
+    }
+}
+
+static void drop_peer(Online *o)
+{
+    if (o->socket_fd >= 0) close_socket((SOCKET)o->socket_fd);
+    o->socket_fd = -1; o->rx_len = 0; o->pending = 0;
+}
+
+int online_init(Online *o)
+{
+    if (!o) return 0;
+    memset(o, 0, sizeof *o); o->socket_fd = -1; o->listen_fd = -1;
+#ifdef _XBOX
+    { WSADATA wd; if (WSAStartup(MAKEWORD(2, 2), &wd) != 0) return 0; }
+#else
+    signal(SIGPIPE, SIG_IGN);
+#endif
+    o->inited = 1;
+    return 1;
+}
+
+void online_close(Online *o)
+{
+    if (!o || !o->inited) return;
+    if (o->socket_fd >= 0) close_socket((SOCKET)o->socket_fd);
+    if (o->listen_fd >= 0) close_socket((SOCKET)o->listen_fd);
+    o->socket_fd = o->listen_fd = -1; o->connected = 0; o->inited = 0;
 #ifdef _XBOX
     WSACleanup();
 #endif
 }
-int online_host(Online *o,const char *host,unsigned short port) {
-    char msg[32]; if(!connect_to(o,host,port)) return 0; o->is_host=1;
-    if(!send_all(o->socket_fd,"CREATE\n",7)) { online_close(o); return 0; }
-    /* O código da sala chega como primeira linha: ROOM ABC123 */
-    if(online_poll(o,msg,sizeof msg)!=1 || strncmp(msg,"ROOM ",5)!=0) { online_close(o); return 0; }
-    strncpy(o->room,msg+5,6); o->room[6]=0; set_nonblocking(o); return 1;
-}
-int online_join(Online *o,const char *host,unsigned short port,const char *room) {
-    char msg[32]; if(!room || strlen(room)!=6 || !connect_to(o,host,port)) return 0;
-    o->is_host=0; snprintf(msg,sizeof msg,"JOIN %.6s\n",room);
-    if(!send_all(o->socket_fd,msg,(unsigned)strlen(msg))) { online_close(o); return 0; }
-    if(online_poll(o,msg,sizeof msg)!=1 || strcmp(msg,"OK")!=0) { online_close(o); return 0; }
-    strncpy(o->room,room,6); o->room[6]=0; set_nonblocking(o); return 1;
-}
-int online_send_action(Online *o,int action) {
-    char b[32]; int n; if(!o || !o->connected || action<0 || action>255) return 0;
-    n=snprintf(b,sizeof b,"ACT %d\n",action); return send_all(o->socket_fd,b,(unsigned)n);
-}
-int online_send_state(Online *o,const void *data,unsigned size) {
-    static const char hex[]="0123456789ABCDEF"; const unsigned char *p=(const unsigned char*)data;
-    char head[32], chunk[512]; unsigned i,used; int n;
-    if(!o || !o->connected || !o->is_host || size>1500) return 0;
-    n=snprintf(head,sizeof head,"STATE %u ",size); if(!send_all(o->socket_fd,head,(unsigned)n)) return 0;
-    used=0; for(i=0;i<size;i++){ chunk[used++]=hex[p[i]>>4]; chunk[used++]=hex[p[i]&15]; if(used>500){ if(!send_all(o->socket_fd,chunk,used))return 0; used=0; }}
-    if(used && !send_all(o->socket_fd,chunk,used)) return 0;
-    return send_all(o->socket_fd,"\n",1);
-}
-int online_poll(Online *o,char *line,unsigned cap) {
-    char c; int n; if(!o || !o->connected || !line || cap<2) return -1;
-    for(;;) {
-        n=recv(o->socket_fd,&c,1,0);
-        if(n==0) { o->connected=0; return -1; }
-        if(n<0) {
-#ifndef _XBOX
-            if(errno==EAGAIN || errno==EWOULDBLOCK) return 0;
-#else
-            { int e=WSAGetLastError(); if(e==WSAEWOULDBLOCK) return 0; }
-#endif
-            o->connected=0; return -1;
-        }
-        if(c=='\n') { unsigned k=o->rx_len; if(k>=cap) k=cap-1; memcpy(line,o->rx,k); line[k]=0; o->rx_len=0; return 1; }
-        if(o->rx_len+1<sizeof o->rx) o->rx[o->rx_len++]=c; else { o->connected=0; return -1; }
+
+int online_listen(Online *o, unsigned short port, const char *password)
+{
+    struct sockaddr_in a; int one = 1; SOCKET s;
+    if (!o || !o->inited || !password || strlen(password) != ONLINE_PASS_LEN) { online_close(o); return 0; }
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s == INVALID_SOCKET) { online_close(o); return 0; }
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof one);
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_ANY); a.sin_port = htons(port);
+    if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || listen(s, 1) != 0) {
+        close_socket(s); online_close(o); return 0;
     }
+    o->listen_fd = (int)s; set_nonblocking(o->listen_fd);
+    o->is_host = 1;
+    memcpy(o->pass, password, ONLINE_PASS_LEN); o->pass[ONLINE_PASS_LEN] = 0;
+    return 1;
+}
+
+int online_host_poll(Online *o)
+{
+    char line[64]; int r;
+    if (!o || !o->inited || o->listen_fd < 0) return -1;
+    if (o->socket_fd < 0) {
+        SOCKET c = accept((SOCKET)o->listen_fd, 0, 0);
+        if (c == INVALID_SOCKET) return WOULD_BLOCK() ? 0 : -1;
+        o->socket_fd = (int)c; set_nonblocking(o->socket_fd);
+        o->rx_len = 0; o->pending = 0;
+    }
+    r = poll_line(o, line, sizeof line);
+    if (r == 0) { if (++o->pending > AUTH_POLLS) drop_peer(o); return 0; }
+    if (r < 0) { drop_peer(o); return 0; }          /* quem conectou desistiu: volta a esperar */
+    if (strncmp(line, "JOIN ", 5) == 0 && strcmp(line + 5, o->pass) == 0) {
+        if (!send_all(o->socket_fd, "OK\n", 3)) { drop_peer(o); return 0; }
+        close_socket((SOCKET)o->listen_fd); o->listen_fd = -1;   /* sala fechada: so 2 jogadores */
+        o->connected = 1;
+        return 1;
+    }
+    send_all(o->socket_fd, "ERR\n", 4);               /* senha errada: derruba e continua esperando */
+    drop_peer(o);
+    return 0;
+}
+
+int online_join(Online *o, const char *ip, unsigned short port, const char *password)
+{
+    struct sockaddr_in a; SOCKET s; char msg[32]; unsigned long addr; int i, r = 0;
+    if (!o || !o->inited || !ip || !password || strlen(password) != ONLINE_PASS_LEN) { online_close(o); return 0; }
+    addr = (unsigned long)inet_addr(ip);
+    if (addr == (unsigned long)INADDR_NONE) { online_close(o); return 0; }
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s == INVALID_SOCKET) { online_close(o); return 0; }
+    o->socket_fd = (int)s; o->is_host = 0; set_nonblocking(o->socket_fd);
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET; a.sin_addr.s_addr = (unsigned)addr; a.sin_port = htons(port);
+    if (connect(s, (struct sockaddr *)&a, sizeof a) != 0) {
+        int err = 0; slen_t l = sizeof err;
+        if (!IN_PROGRESS() || !wait_fd(o->socket_fd, 1, CONNECT_MS)) { online_close(o); return 0; }
+        getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&err, &l);
+        if (err) { online_close(o); return 0; }
+    }
+    snprintf(msg, sizeof msg, "JOIN %.6s\n", password);
+    if (!send_all(o->socket_fd, msg, (unsigned)strlen(msg))) { online_close(o); return 0; }
+    for (i = 0; i < AUTH_MS / 200 && r == 0; i++) {
+        if (wait_fd(o->socket_fd, 0, 200)) r = poll_line(o, msg, sizeof msg);
+    }
+    if (r != 1 || strcmp(msg, "OK") != 0) { online_close(o); return 0; }
+    o->connected = 1;
+    return 1;
+}
+
+int online_send_action(Online *o, int action)
+{
+    char b[32]; int n;
+    if (!o || !o->connected || action < 0 || action > 255) return 0;
+    n = snprintf(b, sizeof b, "ACT %d\n", action);
+    return send_all(o->socket_fd, b, (unsigned)n);
+}
+
+int online_send_state(Online *o, const void *data, unsigned size)
+{
+    static const char hex[] = "0123456789ABCDEF"; const unsigned char *p = (const unsigned char *)data;
+    char head[32], chunk[512]; unsigned i, used; int n;
+    if (!o || !o->connected || !o->is_host || size > 1500) return 0;
+    n = snprintf(head, sizeof head, "STATE %u ", size);
+    if (!send_all(o->socket_fd, head, (unsigned)n)) return 0;
+    used = 0;
+    for (i = 0; i < size; i++) {
+        chunk[used++] = hex[p[i] >> 4]; chunk[used++] = hex[p[i] & 15];
+        if (used > 500) { if (!send_all(o->socket_fd, chunk, used)) return 0; used = 0; }
+    }
+    if (used && !send_all(o->socket_fd, chunk, used)) return 0;
+    return send_all(o->socket_fd, "\n", 1);
+}
+
+int online_poll(Online *o, char *line, unsigned cap)
+{
+    int r;
+    if (!o || !o->connected) return -1;
+    r = poll_line(o, line, cap);
+    if (r < 0) o->connected = 0;
+    return r;
 }

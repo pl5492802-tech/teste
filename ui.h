@@ -3,14 +3,15 @@
 #include <stdint.h>
 #include "game.h"
 #include "sprites.h"
+#include "online.h"
 
 /* fornecidas pelo backend de desenho (gfx.c no console) */
 void spr(int id, int x, int y, int w, int h, uint32_t argb);
 void spr_parte(int id, int sx, int sy, int sw, int sh, int x, int y, int w, int h, uint32_t argb);
 void txt(int x, int y, int escala, uint32_t argb, const char *s);
 
-enum { TELA_MENU, TELA_CONFIG, TELA_JOGO };
-enum { M_JOGAR, M_COOP, M_CONFIG, M_SAIR, M_TOTAL };
+enum { TELA_MENU, TELA_CONFIG, TELA_JOGO, TELA_ONLINE, TELA_ONLINE_CODE, TELA_ONLINE_WAIT, TELA_ONLINE_IP };
+enum { M_JOGAR, M_COOP, M_ONLINE, M_CONFIG, M_SAIR, M_TOTAL };
 enum { C_VELOCIDADE, C_VIBRACAO, C_VOLTAR, C_TOTAL };
 enum { ANIM_FIM = 90, ANIM_IMPACTO = 32, ANIM_ITEM = 96, CAM_FIM = 120 };
 /* caixa de itens: o bau abre, as maos pegam um item de cada vez, e ele fecha */
@@ -45,6 +46,10 @@ typedef struct {
     uint32_t quadro;
     int nos_itens, sel_item;           /* escolhendo item nos quadrados, e qual */
     int mira_t;                        /* quadros desde a ultima troca de mira */
+    int online_sel, online_pos, online_char, online_status, online_role;
+    char online_code[7];               /* senha da sala (6 caracteres) */
+    char online_ip[13];                /* IP do host: 12 digitos, 3 por grupo */
+    int online_modo;                   /* 0 = criando a sala, 1 = entrando */
 } Ui;
 
 void ui_draw(const Ui *u);

@@ -4,6 +4,7 @@
 // ordem), entao os dois lados chegam sempre ao mesmo estado.
 // Uma thread propria fica lendo o socket (recvfrom bloqueante); o laco do jogo nunca espera a rede.
 #include <stdint.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -40,6 +41,7 @@ static volatile uint32_t escrita, leitura;
 static volatile int rx_morto;
 
 static int sock = -1, thread_ativa;
+static char falha_txt[64] = "Não foi possível abrir a rede.";
 static uint16_t minha_porta;
 static int estado = R_FECHADO, erro;
 static uint32_t agora, sala_id, seed_jogo;
@@ -163,11 +165,20 @@ static int ler_pacote(Pacote *p)
     return 1;
 }
 
+const char *rede_falha(void) { return falha_txt; }
+
+static void falhou(const char *etapa)
+{
+    snprintf(falha_txt, sizeof falha_txt, "Rede: %s (erro %d)", etapa, errno);
+    LOG(falha_txt);
+}
+
 int rede_iniciar(uint16_t porta)
 {
     if (sock < 0) {
+        errno = 0;
         int s = socket(AF_INET, SOCK_DGRAM, 0);
-        if (s < 0) { LOG("rede: socket falhou"); return 0; }
+        if (s < 0) { falhou("socket falhou"); return 0; }
         int sim = 1;
         (void)setsockopt(s, SOL_SOCKET, SO_BROADCAST, &sim, sizeof sim);
         struct sockaddr_in a;
@@ -175,12 +186,14 @@ int rede_iniciar(uint16_t porta)
         a.sin_family = AF_INET;
         a.sin_port = h16(porta);
         a.sin_addr.s_addr = 0;
-        if (bind(s, (struct sockaddr *)&a, sizeof a) < 0) { LOG("rede: bind falhou"); return 0; }
+        errno = 0;
+        if (bind(s, (struct sockaddr *)&a, sizeof a) < 0) { falhou("bind falhou"); return 0; }
         sock = s;
         minha_porta = porta;
     }
     if (!thread_ativa) {
-        if (!abrir_thread()) { LOG("rede: nao criou a thread"); return 0; }
+        errno = 0;
+        if (!abrir_thread()) { falhou("thread falhou"); return 0; }
         thread_ativa = 1;
     }
     if (estado == R_FECHADO) estado = R_OCIOSO;

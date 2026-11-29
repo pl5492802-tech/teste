@@ -207,7 +207,7 @@ static void sair_online(void)
 static void avisar(const char *t)
 {
     aviso = t;
-    aviso_t = 240;
+    aviso_t = 480;
 }
 
 static void iniciar_online(int lado)
@@ -243,7 +243,7 @@ static void atualizar_lobby(uint16_t novo)
             lobby = 0;
         } else if (novo & INPUT_GAMEPAD_A) {
             if (lobby_sel == L_VOLTAR) lobby = 0;
-            else if (!rede_iniciar(REDE_PORTA)) avisar("Não foi possível abrir a rede.");
+            else if (!rede_iniciar(REDE_PORTA)) avisar(rede_falha());
             else if (lobby_sel == L_CRIAR) {
                 rede_hospedar(u.quadro);
                 lobby = LOBBY_ESPERA;

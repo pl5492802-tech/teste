@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* System Link: duas partidas no mesmo jogo, em consoles na mesma rede local (UDP). */
-enum { REDE_PORTA = 3074 };                       /* a mesma porta do System Link */
+enum { REDE_PORTA = 37400 };                      /* porta livre: a 3074 pode estar reservada pelo console */
 enum { R_FECHADO, R_OCIOSO, R_ESPERANDO, R_BUSCANDO, R_ENTRANDO, R_JOGANDO, R_ERRO };
 enum { ERRO_NENHUM, ERRO_TEMPO, ERRO_SAIU, ERRO_CHEIA, ERRO_SOCKET };
 enum { MSG_ACAO = 1, MSG_NOVA = 2 };              /* jogada, ou nova partida (revanche) */
@@ -18,6 +18,7 @@ typedef struct {
 typedef struct { int tipo, acao, slot; uint32_t seed; } RedeMsg;
 
 int  rede_iniciar(uint16_t porta);                /* abre o socket; 1 se deu certo */
+const char *rede_falha(void);                     /* texto do ultimo erro de rede_iniciar */
 void rede_hospedar(uint32_t semente);             /* cria a partida e espera o outro console */
 void rede_buscar(void);                           /* procura partidas na rede (broadcast) */
 void rede_buscar_em(uint32_t ip, uint16_t porta); /* o mesmo, para um endereco so (testes) */

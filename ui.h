@@ -4,15 +4,16 @@
 #include "game.h"
 #include "sprites.h"
 #include "loja.h"
+#include "save.h"
 
 /* fornecidas pelo backend de desenho (gfx.c no console) */
 void spr(int id, int x, int y, int w, int h, uint32_t argb);
 void spr_parte(int id, int sx, int sy, int sw, int sh, int x, int y, int w, int h, uint32_t argb);
 void txt(int x, int y, int escala, uint32_t argb, const char *s);
 
-enum { TELA_MENU, TELA_CONFIG, TELA_JOGO, TELA_INTRO, TELA_LOJA };
+enum { TELA_MENU, TELA_CONFIG, TELA_JOGO, TELA_INTRO, TELA_LOJA, TELA_ESTAT };
 enum { INTRO_FIM = 240 };            /* abertura: 4 segundos (60 quadros por segundo) */
-enum { M_JOGAR, M_COOP, M_CONFIG, M_SAIR, M_TOTAL };
+enum { M_JOGAR, M_COOP, M_ONLINE, M_ESTAT, M_CONFIG, M_SAIR, M_TOTAL };
 enum { C_VELOCIDADE, C_VIBRACAO, C_MUSICA, C_EFEITOS, C_VOLTAR, C_TOTAL };
 enum { ANIM_FIM = 90, ANIM_IMPACTO = 32, ANIM_ITEM = 96, CAM_FIM = 120 };
 /* caixa de itens: o bau abre, as maos pegam um item de cada vez, e ele fecha */
@@ -50,6 +51,7 @@ typedef struct {
     int musica, efeitos;               /* volume: 0 desligado a 3 */
     Loja loja;                         /* a loja de cartas */
     int intro_t;                       /* quadros da abertura */
+    const Save *estat;                 /* o que a tela de estatisticas mostra */
 } Ui;
 
 void ui_draw(const Ui *u);

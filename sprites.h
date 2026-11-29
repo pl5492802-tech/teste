@@ -78,6 +78,8 @@ enum {
     S_MESA_SEL3,
     S_IT_LUPA2,
     S_IT_MACO,
+    S_BOTAO_ONLINE,
+    S_BOTAO_ESTAT,
     S_TOTAL
 };
 static const struct { short x, y, w, h; } SPR[S_TOTAL] = {
@@ -155,5 +157,7 @@ static const struct { short x, y, w, h; } SPR[S_TOTAL] = {
     { 0, 2264, 340, 180 },
     { 342, 2264, 96, 77 },
     { 440, 2264, 71, 96 },
+    { 1282, 272, 262, 74 },
+    { 1546, 272, 262, 74 },
 };
 #endif

@@ -97,19 +97,12 @@ static void gravar_config(void)
     save_gravar(&sv);
 }
 
-/* resumo discreto no canto do menu */
-static void desenhar_stats(void)
+/* lembrete da loja no canto do menu */
+static void desenhar_loja_dica(void)
 {
     char t[96];
     snprintf(t, sizeof t, "X: Loja de cartas (%u fichas)", (unsigned)sv.fichas);
-    txt(24, 592, 1, 0xFFF8C848, t);
-    snprintf(t, sizeof t, "Solo: %u partidas, %u vitorias, %u derrotas (melhor sequencia %u)",
-             (unsigned)sv.solo_jogadas, (unsigned)sv.solo_vitorias, (unsigned)sv.solo_derrotas,
-             (unsigned)sv.melhor_sequencia);
-    txt(24, 664, 1, 0xFFFFFFFF, t);
-    snprintf(t, sizeof t, "Duelo: %u partidas (J1 %u x %u J2)", (unsigned)sv.coop_jogadas,
-             (unsigned)sv.coop_vitorias_j1, (unsigned)sv.coop_vitorias_j2);
-    txt(24, 688, 1, 0xFFFFFFFF, t);
+    txt(24, 688, 1, 0xFFF8C848, t);
 }
 
 static void comecar_seed(int coop, unsigned int seed)
@@ -387,7 +380,6 @@ static void desenhar_lobby(void)
 /* por cima do menu e do jogo */
 static void desenhar_online(void)
 {
-    if (u.tela == TELA_MENU) txt(24, 640, 1, 0xFFFFFFFF, "Y: Jogo online");
     if (on_ativo && u.tela == TELA_JOGO) {
         char t[64];
         snprintf(t, sizeof t, "Online - você é o Jogador %d", on_lado + 1);
@@ -414,13 +406,6 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
         if (++u.intro_t >= INTRO_FIM || (qualquer & INPUT_GAMEPAD_A)) u.tela = TELA_MENU;
     } else if (u.tela == TELA_MENU) {
         passo(&u.sel_menu, novo[0], M_TOTAL);
-#ifdef JOGO_ONLINE
-        if (novo[0] & INPUT_GAMEPAD_Y) {
-            lobby = LOBBY_MENU;
-            lobby_sel = 0;
-            return 1;
-        }
-#endif
         if (novo[0] & INPUT_GAMEPAD_X) {
             if (!u.loja.pronta) loja_renovar(&u.loja, u.quadro);
             loja_sincronizar(&u.loja, &sv);
@@ -430,7 +415,13 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
         }
         if (novo[0] & INPUT_GAMEPAD_A) {
             if (u.sel_menu == M_SAIR) return 0;
-            if (u.sel_menu == M_CONFIG) u.tela = TELA_CONFIG;
+            if (u.sel_menu == M_ONLINE) {
+#ifdef JOGO_ONLINE
+                lobby = LOBBY_MENU;
+                lobby_sel = 0;
+#endif
+            } else if (u.sel_menu == M_ESTAT) u.tela = TELA_ESTAT;
+            else if (u.sel_menu == M_CONFIG) u.tela = TELA_CONFIG;
             else comecar(u.sel_menu == M_COOP);
             *espera = 0;
         }
@@ -444,6 +435,8 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
         if (u.sel_config == C_EFEITOS && lado) u.efeitos = (u.efeitos + lado + 4) % 4;
         if ((novo[0] & INPUT_GAMEPAD_B) || (u.sel_config == C_VOLTAR && (novo[0] & INPUT_GAMEPAD_A)))
             u.tela = TELA_MENU;
+    } else if (u.tela == TELA_ESTAT) {
+        if (novo[0] & INPUT_GAMEPAD_B) u.tela = TELA_MENU;
     } else if (u.tela == TELA_LOJA) {
         if (u.loja.aviso_t > 0) u.loja.aviso_t--;
         if (novo[0] & INPUT_GAMEPAD_DPAD_LEFT) u.loja.sel = (u.loja.sel + LOJA_SLOTS - 1) % LOJA_SLOTS;
@@ -536,6 +529,7 @@ int main(void)
     }
 
     save_carregar(&sv);
+    u.estat = &sv;
     {
         int tinha = sv.loja_ok;
         loja_sincronizar(&u.loja, &sv);
@@ -579,7 +573,7 @@ int main(void)
 #endif
         {
             ui_draw(&u);
-            if (u.tela == TELA_MENU) desenhar_stats();
+            if (u.tela == TELA_MENU) desenhar_loja_dica();
 #ifdef JOGO_ONLINE
             desenhar_online();
 #endif

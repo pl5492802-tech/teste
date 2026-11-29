@@ -358,9 +358,11 @@ static void fundo_menu(void)
 
 static void menu(const Ui *u)
 {
-    static const int botao[M_TOTAL] = { S_BOTAO0, S_BOTAO1, S_BOTAO2, S_BOTAO3 };
+    static const int botao[M_TOTAL] = {
+        S_BOTAO0, S_BOTAO1, S_BOTAO_ONLINE, S_BOTAO_ESTAT, S_BOTAO2, S_BOTAO3 };
     static const char *dica[M_TOTAL] = {
         "Um jogador contra o coelho", "Jogador 1 contra Jogador 2, um controle para cada",
+        "Jogue contra um amigo em outro console", "Suas partidas, vitórias e derrotas",
         "Velocidade do coelho e vibração", "Voltar ao Aurora" };
     fundo_menu();
     spr(S_LOGO, 40, 30, 642, 224, SEM);
@@ -368,12 +370,13 @@ static void menu(const Ui *u)
     em_pe(u->sel_menu == M_SAIR ? S_CARA3 : S_CARA5, 540, 560, 130, SEM);
     spr(S_BRANCO, 80, 578, 620, 22, 0xFF4A2C1C);
     for (int i = 0; i < 4; i++) {
-        spr(S_FESTIM, 730 + i * 55, 90, 60, 79, SEM);
-        spr(S_REAL, 730 + i * 55, 190, 50, 79, SEM);
+        spr(S_FESTIM, 710 + i * 50, 90, 60, 79, SEM);
+        spr(S_REAL, 710 + i * 50, 190, 50, 79, SEM);
     }
     for (int i = 0; i < M_TOTAL; i++) {
-        int w = i == u->sel_menu ? 340 : 300, h = SPR[botao[i]].h * w / SPR[botao[i]].w;
-        int y = 150 + i * 115;
+        /* todos com a mesma altura de espaco, para caberem os seis */
+        int w = i == u->sel_menu ? 290 : 260, h = SPR[botao[i]].h * w / SPR[botao[i]].w;
+        int y = 36 + i * 98 - (i == u->sel_menu ? 4 : 0);
         if (i == u->sel_menu) spr(S_BRANCO, 1070 - w / 2 - 6, y - 6, w + 12, h + 12, AMARELO);
         spr(botao[i], 1070 - w / 2, y, w, h, i == u->sel_menu ? SEM : 0xFFA0A0A0);
     }
@@ -400,6 +403,38 @@ static void config(const Ui *u)
     centro(640, 650, 1, CINZA, "Esquerda/direita: mudar   B: voltar");
     em_pe(S_CARA1, 170, 520, 130, SEM);
     spr(S_LUPA, 1050, 360, 120, 123, SEM);
+}
+
+/* uma linha de um quadro de estatisticas: nome a esquerda, numero a direita */
+static void linha_estat(int x, int y, const char *nome, uint32_t valor)
+{
+    char t[16];
+    txt(x + 32, y, 2, BRANCO, nome);
+    snprintf(t, sizeof t, "%u", (unsigned)valor);
+    centro(x + 460, y, 2, AMARELO, t);
+}
+
+static void tela_estat(const Ui *u)
+{
+    const Save *s = u->estat;
+    fundo_menu();
+    centro(640, 50, 4, BRANCO, "ESTATÍSTICAS");
+    if (!s) return;
+    caixa(90, 140, 530, 460, CINZA);
+    centro(355, 165, 2, VERDE, "CONTRA O COELHO");
+    linha_estat(90, 225, "Partidas", s->solo_jogadas);
+    linha_estat(90, 275, "Vitórias", s->solo_vitorias);
+    linha_estat(90, 325, "Derrotas", s->solo_derrotas);
+    linha_estat(90, 375, "Rodadas ganhas", s->rodadas_ganhas);
+    linha_estat(90, 425, "Rodadas perdidas", s->rodadas_perdidas);
+    linha_estat(90, 475, "Sequência atual", s->sequencia);
+    linha_estat(90, 525, "Melhor sequência", s->melhor_sequencia);
+    caixa(660, 140, 530, 460, CINZA);
+    centro(925, 165, 2, AZUL, "DUELO LOCAL");
+    linha_estat(660, 225, "Partidas", s->coop_jogadas);
+    linha_estat(660, 275, "Vitórias do J1", s->coop_vitorias_j1);
+    linha_estat(660, 325, "Vitórias do J2", s->coop_vitorias_j2);
+    centro(640, 660, 1, CINZA, "B: voltar");
 }
 
 /* uma das telinhas do cenario: rodada e nome (a vida e desenhada entre eles) */
@@ -681,5 +716,6 @@ void ui_draw(const Ui *u)
     else if (u->tela == TELA_MENU) menu(u);
     else if (u->tela == TELA_CONFIG) config(u);
     else if (u->tela == TELA_LOJA) tela_loja(u);
+    else if (u->tela == TELA_ESTAT) tela_estat(u);
     else jogo(u);
 }

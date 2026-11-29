@@ -1,20 +1,31 @@
 #include "loja.h"
 
-/* As raridades das 6 primeiras cartas nao vieram no pedido: Ultima esperanca e Bala carregada
-   ficaram Comuns, Sobrevivente e Sorte do dealer Raras, Interferencia e Reviravolta Epicas.
-   Mude aqui se quiser outra ordem. Precos: Comum 2-3, Rara 4-5, Epica 6-8, Lendaria 10. */
+/* A ordem daqui TEM de ser a mesma do enum de cartas em game.h (C_ULTIMA, C_BALA, ...).
+   Raridades das artes: Ultima esperanca Epica, Bala carregada e Reviravolta Lendarias.
+   Precos: Comum 2-3, Rara 4-5, Epica 6-8, Lendaria 10. */
 static const Carta cartas[NCARTAS] = {
-    { "Última esperança", "Se estiver com 1 de vida, recupera 1 de vida.", RAR_COMUM, 2 },
-    { "Bala carregada", "Próximo tiro causa +2 de dano.", RAR_COMUM, 3 },
+    { "Última esperança", "Se estiver com 1 de vida, recupera 1 de vida.", RAR_EPICA, 6 },
+    { "Bala carregada", "Próximo tiro causa +2 de dano.", RAR_LENDARIA, 10 },
     { "Sobrevivente", "Ignora o próximo ponto de dano recebido.", RAR_RARA, 4 },
     { "Sorte do dealer", "Recebe 2 itens aleatórios.", RAR_RARA, 5 },
     { "Interferência", "Cancela o efeito de uma carta adversária.", RAR_EPICA, 6 },
-    { "Reviravolta", "Troca sua vida atual com a do adversário, limitada a uma utilização.", RAR_EPICA, 8 },
+    { "Reviravolta", "Troca sua vida atual com a do adversário, limitada a uma utilização.", RAR_LENDARIA, 10 },
     { "Contrato mortal", "Seu próximo tiro causa +2 de dano, mas você perde 1 de vida.", RAR_LENDARIA, 10 },
     { "Último negócio", "Se vencer a rodada atual, ganha 8 fichas.", RAR_LENDARIA, 10 },
     { "Destino invertido", "Impede que você seja eliminado por um único golpe.", RAR_LENDARIA, 10 },
     { "Coringa", "Copia o efeito da última carta usada pelo adversário.", RAR_LENDARIA, 10 },
     { "Recomeço", "Recupera 2 de vida, mas perde todos os itens guardados.", RAR_LENDARIA, 10 },
+    { "Sangue Frio", "Recupera 1 de vida.", RAR_COMUM, 2 },
+    { "Mãos Ligeiras", "O próximo item que você usar não é gasto.", RAR_RARA, 5 },
+    { "Último Suspiro", "Sobrevive a um golpe que encerraria a rodada.", RAR_LENDARIA, 10 },
+    { "Visão Parcial", "Revela o próximo tipo de bala.", RAR_RARA, 4 },
+    { "Munição Extra", "Recebe 1 item aleatório.", RAR_COMUM, 3 },
+    { "Troca", "Troca uma carta da mão por outra aleatória.", RAR_EPICA, 7 },
+    { "Segunda Chance", "Permite repetir uma jogada: joga de novo após o próximo tiro.", RAR_LENDARIA, 10 },
+    { "Curativo", "Recupera 1 de vida.", RAR_COMUM, 2 },
+    { "Sorte Pequena", "Ganha 1 ficha.", RAR_COMUM, 2 },
+    { "Escudo Fraco", "Reduz o próximo dano em 1.", RAR_RARA, 4 },
+    { "Dano Duplo", "Seu próximo tiro causa +1 de dano.", RAR_RARA, 5 },
 };
 static const char *const nome_rar[N_RARIDADES] = { "COMUM", "RARA", "ÉPICA", "LENDÁRIA" };
 static const int chance[N_RARIDADES] = { 55, 28, 13, 4 };       /* soma 100 */
@@ -22,6 +33,14 @@ static const int chance[N_RARIDADES] = { 55, 28, 13, 4 };       /* soma 100 */
 const Carta *loja_carta(int i) { return &cartas[i]; }
 const char *loja_raridade(int r) { return nome_rar[r]; }
 int loja_chance(int r) { return chance[r]; }
+
+/* chance de uma vitrine mostrar a carta i, em decimos de % (a raridade sai primeiro, depois a carta) */
+int loja_chance_carta(int i)
+{
+    int n = 0;
+    for (int k = 0; k < NCARTAS; k++) n += cartas[k].raridade == cartas[i].raridade;
+    return chance[cartas[i].raridade] * 10 / n;
+}
 
 static unsigned int sorteio(Loja *l, unsigned int n)
 {

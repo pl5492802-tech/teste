@@ -28,6 +28,7 @@ typedef struct {
 const Carta *loja_carta(int i);
 const char *loja_raridade(int r);
 int  loja_chance(int r);                          /* em % */
+int  loja_chance_carta(int i);                    /* chance de uma vitrine ser a carta i, em decimos de % */
 void loja_sincronizar(Loja *l, Save *sv);         /* da as fichas iniciais (1a vez) e copia o save */
 void loja_renovar(Loja *l, unsigned int seed);    /* sorteia as vitrines de novo, de graca */
 int  loja_comprar(Loja *l, Save *sv);             /* compra a vitrine l->sel; 1 se o save mudou */

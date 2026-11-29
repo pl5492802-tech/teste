@@ -437,6 +437,27 @@ static void tela_estat(const Ui *u)
     centro(640, 660, 1, CINZA, "B: voltar");
 }
 
+static const uint32_t COR_RAR[N_RARIDADES] = { 0xFFB0B0B0, 0xFF60A0F0, 0xFFC070F0, 0xFFF8C848 };
+
+static void paragrafo(int cx, int y, int larg, uint32_t cor, const char *s);
+
+/* quebra o texto em linhas de no maximo larg letras, entre palavras */
+static void quebrar(const char *s, char *out, size_t cap, int larg)
+{
+    size_t n = 0;
+    int col = 0;
+    while (*s && n + 1 < cap) {
+        const char *w = s;
+        int len = 0;
+        while (*w && *w != ' ') { if ((*w & 0xC0) != 0x80) len++; w++; }
+        if (col && col + 1 + len > larg) { out[n++] = '\n'; col = 0; }
+        else if (col) { if (n + 1 < cap) out[n++] = ' '; col++; }
+        for (; s < w && n + 1 < cap; s++) { out[n++] = *s; if ((*s & 0xC0) != 0x80) col++; }
+        while (*s == ' ') s++;
+    }
+    out[n] = 0;
+}
+
 /* uma das telinhas do cenario: rodada e nome (a vida e desenhada entre eles) */
 static void telinha(int cx, const char *nome, const Game *g, int p)
 {
@@ -444,7 +465,15 @@ static void telinha(int cx, const char *nome, const Game *g, int p)
     snprintf(t, sizeof t, "RODADA %d", g->rodada);
     centro(cx, 286, 2, TELINHA, t);
     centro(cx, 316, 1, g->vez == p ? AMARELO : CINZA, nome);
-    if (g->preso[p]) centro(cx, 361, 1, AMARELO, "ALGEMADO");
+    int y = 361;
+    if (g->preso[p]) { centro(cx, y, 1, AMARELO, "ALGEMADO"); y += 15; }
+    /* efeitos de carta ativos */
+    if (g->bonus[p]) { snprintf(t, sizeof t, "+%d DANO", g->bonus[p]); centro(cx, y, 1, VERMELHO, t); y += 15; }
+    if (g->escudo[p]) { centro(cx, y, 1, AZUL, "ESCUDO"); y += 15; }
+    if (g->destino[p]) { centro(cx, y, 1, AMARELO, "DESTINO"); y += 15; }
+    if (g->negocio[p]) { centro(cx, y, 1, VERDE, "NEGÓCIO"); y += 15; }
+    if (g->repete[p]) { centro(cx, y, 1, AMARELO, "2ª CHANCE"); y += 15; }
+    if (g->gratis[p]) centro(cx, y, 1, AZUL, "MÃOS LIGEIRAS");
 }
 
 static void troca(int *a, int *b) { int x = *a; *a = *b; *b = x; }
@@ -462,11 +491,38 @@ static void virar(Game *g)
         troca(&g->slot[0][i], &g->slot[1][i]);
     }
     troca(&g->cx_n[0], &g->cx_n[1]);
+    for (int i = 0; i < NSLOT_CARTA; i++) troca(&g->cslot[0][i], &g->cslot[1][i]);
+    troca(&g->bonus[0], &g->bonus[1]);
+    troca(&g->escudo[0], &g->escudo[1]);
+    troca(&g->destino[0], &g->destino[1]);
+    troca(&g->negocio[0], &g->negocio[1]);
+    troca(&g->repete[0], &g->repete[1]);
+    troca(&g->gratis[0], &g->gratis[1]);
+    troca(&g->rev_usada[0], &g->rev_usada[1]);
+    troca(&g->ultima_carta[0], &g->ultima_carta[1]);
+    troca(&g->ganho[0], &g->ganho[1]);
+    g->evc_quem = !g->evc_quem;
     g->evi_quem = !g->evi_quem;
     g->vez = !g->vez;
     g->ev_quem = !g->ev_quem;
     g->ev_alvo = !g->ev_alvo;
     g->vencedor = !g->vencedor;
+}
+
+/* animacao de uso de carta, t = quadro (0 a ANIM_CARTA) */
+static void painel_carta(const Game *e, const char *quem, int t)
+{
+    const Carta *k = loja_carta(e->evc_carta);
+    char b[96];
+    caixa(300, 200, 680, 400, AMARELO);
+    snprintf(b, sizeof b, "%s usou:", quem);
+    centro(640, 222, 2, BRANCO, b);
+    int w = t < 20 ? 150 * t / 20 : 150;           /* a carta vira */
+    if (w < 4) w = 4;
+    caixa(640 - w / 2, 262, w, 180, COR_RAR[k->raridade]);
+    if (t >= 20) centro(640, 336, 2, COR_RAR[k->raridade], loja_raridade(k->raridade));
+    centro(640, 462, 3, COR_RAR[k->raridade], k->nome);
+    if (t >= 20) paragrafo(640, 520, 56, TELINHA, k->efeito);
 }
 
 /* vida de um jogador, na tela do monitor dele. Se p for o alvo, os quadradinhos
@@ -493,7 +549,8 @@ static void jogo(const Ui *original)
     Ui visao = *original;
     int lado = 0;
     if (visao.coop) {
-        lado = visao.anim >= 0 || visao.cam_anim >= 0 ? visao.antes.vez : visao.g.fim ? visao.g.vencedor : visao.g.vez;
+        if (visao.online) lado = visao.lado_online;     /* online: a tela e sempre a minha */
+        else lado = visao.anim >= 0 || visao.cam_anim >= 0 ? visao.antes.vez : visao.g.fim ? visao.g.vencedor : visao.g.vez;
         if (lado) {
             virar(&visao.g);
             virar(&visao.antes);
@@ -508,6 +565,7 @@ static void jogo(const Ui *original)
         "Troca o cartucho\natual (real/festim).", "Revela um cartucho\nadiante." };
     int animando = u->anim >= 0, t = u->anim;
     int itanim = u->item_anim >= 0, cxanim = u->cx_anim >= 0, camanim = u->cam_anim >= 0;
+    int cartanim = u->carta_anim >= 0;
     const Game *g = animando && t < ANIM_IMPACTO + 16 ? &u->antes : &u->g;
     const Game *e = &u->g;          /* dados do disparo */
     int quadro = animando ? (t / 8 > 7 ? 7 : t / 8) : 0;
@@ -550,7 +608,7 @@ static void jogo(const Ui *original)
         int tremor = atingido ? ((t / 3 & 1) ? 12 : -12) : 0;
         em_pe(S_ARMA_MIM, 640 + tremor, 720, 400, SEM);
         if (atingido) spr(S_FOGO, 440, 255, 400, 370, SEM);
-    } else if (!g->fim && g->vez == EU && !itanim && !camanim) {
+    } else if (!g->fim && g->vez == EU && !itanim && !cartanim && !camanim) {
         /* ao trocar a mira, a arma nova sobe */
         int sobe = u->mira_t < MIRA_TROCA ? (MIRA_TROCA - u->mira_t) * 22 : 0;
         if (u->sel_acao == A_SI) em_pe(S_ARMA_MIM, 640, 720 + sobe, 330, SEM);
@@ -558,7 +616,7 @@ static void jogo(const Ui *original)
     }
     {
         const Game *pv = animando || camanim ? &u->antes : g;     /* a vida so cai quando a camera olha */
-        int dano = camanim && e->ev_real ? (u->antes.serrada ? 2 : 1) : 0;
+        int dano = camanim && e->ev_real ? e->ev_dano : 0;
         int al = camanim ? e->ev_alvo : -1;
         caixa_vida(152, eu, pv, EU, al, dano, u->cam_anim);
         caixa_vida(1130, outro, pv, RIVAL, al, dano, u->cam_anim);
@@ -583,32 +641,57 @@ static void jogo(const Ui *original)
 
     if (g->fim && !animando) {
         caixa(340, 440, 600, 190, g->vencedor == EU ? VERDE : VERMELHO);
-        if (u->coop) snprintf(s, sizeof s, "Jogador %d venceu!", lado + 1);
+        if (u->online) snprintf(s, sizeof s, "%s", g->vencedor == EU ? "Você ganhou!" : "Você perdeu...");
+        else if (u->coop) snprintf(s, sizeof s, "Jogador %d venceu!", lado + 1);
         else snprintf(s, sizeof s, "%s", g->vencedor == EU ? "Você ganhou!" : "Você perdeu...");
-        centro(640, 470, u->coop ? 3 : 4, g->vencedor == EU ? VERDE : VERMELHO, s);
-        centro(640, 575, 2, BRANCO, "A: jogar de novo   B: menu");
+        centro(640, 470, u->coop && !u->online ? 3 : 4, g->vencedor == EU ? VERDE : VERMELHO, s);
+        if (!u->online) centro(640, 575, 2, BRANCO, "A: jogar de novo   B: menu");
+        else if (u->lado_online == 0) centro(640, 575, 2, BRANCO, "A: revanche   B: sair");
+        else centro(640, 575, 2, BRANCO, "Aguardando a revanche...   B: sair");
         return;
     }
 
     /* os quadrados com os itens */
-    int minha = !animando && !itanim && !cxanim && !camanim && g->vez == EU;
+    int minha = !animando && !itanim && !cartanim && !cxanim && !camanim && g->vez == EU;
     if (!animando && !camanim) {
         for (int q = 0; q < MAX_ITENS; q++) {
             int marcado = minha && u->nos_itens && q == u->sel_item;
             if (marcado) spr(S_MESA_SEL0 + q, MESA_X, MESA_Y, MESA_W, MESA_H, SEM);
             if (g->slot[EU][q]) item_na_casa(g->slot[EU][q] - 1, quad_x(q), q);
         }
+        /* os 2 quadrados de carta, ao lado esquerdo do tabuleiro de itens */
+        txt(10, 446, 1, CINZA, "CARTAS");
+        for (int sl = 0; sl < NSLOT_CARTA; sl++) {
+            int c = g->cslot[EU][sl] - 1, y = 468 + sl * 80;
+            int marcado = minha && u->nos_cartas && sl == u->sel_carta;
+            int pode = minha && c >= 0 && game_pode(g, A_CARTA + sl);
+            caixa(6, y, 150, 72, marcado ? AMARELO : CINZA);
+            if (c < 0) centro(81, y + 28, 1, CINZA, "vazio");
+            else paragrafo(81, y + 10, 13, pode ? COR_RAR[loja_carta(c)->raridade] : CINZA, loja_carta(c)->nome);
+        }
     }
     if (minha) {
         const char *alvo = !u->coop ? "ATIRAR NO COELHO" : lado ? "ATIRAR NO JOGADOR 1" : "ATIRAR NO JOGADOR 2";
         for (int a = A_OUTRO; a <= A_SI; a++) {
-            int y = 456 + a * 52, ativa = !u->nos_itens && u->sel_acao == a;
+            int y = 456 + a * 52, ativa = !u->nos_itens && !u->nos_cartas && u->sel_acao == a;
             uint32_t cor = ativa ? AMARELO : CINZA;
             caixa(804, y, 456, 46, cor);
             seta(836, y + 9, a == A_SI, cor);
             txt(868, y + 7, 2, ativa ? AMARELO : BRANCO, a == A_SI ? "ATIRAR EM MIM" : alvo);
         }
-        if (u->nos_itens) {
+        if (u->nos_cartas) {
+            int c = g->cslot[EU][u->sel_carta] - 1;
+            caixa(270, 636, 520, 80, AMARELO);
+            if (c < 0) {
+                txt(284, 664, 1, CINZA, "Quadrado de carta vazio");
+            } else {
+                const Carta *k = loja_carta(c);
+                char w[160];
+                quebrar(k->efeito, w, sizeof w, 48);
+                txt(284, 642, 1, COR_RAR[k->raridade], k->nome);
+                txt(284, 664, 1, game_pode(g, A_CARTA + u->sel_carta) ? BRANCO : CINZA, w);
+            }
+        } else if (u->nos_itens) {
             int tipo = g->slot[EU][u->sel_item] - 1;
             caixa(8, 630, 260, 86, AMARELO);
             txt(18, 635, 1, AMARELO, tipo < 0 ? "Vazio" : nome_curto[tipo]);
@@ -621,20 +704,23 @@ static void jogo(const Ui *original)
         snprintf(s, sizeof s, "Vez do Jogador %d", lado + 1);
         txt(12, 150, 1, AMARELO, s);
         if (u->falta_controle) txt(200, 150, 1, VERMELHO, "Ligue o controle 2");
-        int cel = g->cel_pos >= g->pos && g->cel_pos < g->total;
-        if (g->visto >= 0 || cel) {
+        int vis = g->visto >= 0 && (!u->online || u->dono_visto == lado);
+        int cel = g->cel_pos >= g->pos && g->cel_pos < g->total && (!u->online || u->dono_cel == lado);
+        if (vis || cel) {
             caixa(440, 400, 400, 60, AMARELO);
             if (!u->espiando) snprintf(s, sizeof s, "Y: espiar");
-            else if (g->visto >= 0)
+            else if (vis)
                 snprintf(s, sizeof s, "Próximo: %s", g->visto ? "REAL" : "FESTIM");
             else snprintf(s, sizeof s, "Cartucho %d: %s", g->cel_pos - g->pos + 1, g->cel_val ? "REAL" : "FESTIM");
             centro(640, 410, 2, AMARELO, s);
         }
     } else if (g->vez == RIVAL && !animando && !camanim) {
-        centro(640, 680, 2, AMARELO, "Vez do coelho...");
+        if (u->online) { snprintf(s, sizeof s, "Vez do Jogador %d...", 2 - lado); centro(640, 680, 2, AMARELO, s); }
+        else centro(640, 680, 2, AMARELO, "Vez do coelho...");
     }
 
     if (itanim) painel_item(e->evi_tipo, e->evi_val, u->item_anim);
+    if (cartanim) painel_carta(e, e->evc_quem == EU ? eu : outro, u->carta_anim);
     if (cxanim) {
         int itens = itens_fim(e);
         if (u->cx_anim < itens) painel_itens(e, u->cx_anim, eu, outro, u->coop);
@@ -710,6 +796,81 @@ static void tela_loja(const Ui *u)
     centro(640, 680, 1, CINZA, "Esquerda/direita: escolher   A: comprar   B: voltar");
 }
 
+/* escolhe as 2 cartas que vao para a partida */
+static void tela_cartas(const Ui *u)
+{
+    char t[96];
+    fundo_menu();
+    centro(640, 40, 4, BRANCO, "CARTAS EQUIPADAS");
+    for (int s = 0; s < NSLOT_CARTA; s++) {
+        int x = 250 + s * 400, c = u->equip[s] - 1;
+        caixa(x, 110, 380, 80, s == u->equip_slot ? AMARELO : CINZA);
+        snprintf(t, sizeof t, "QUADRADO %d", s + 1);
+        txt(x + 16, 120, 1, CINZA, t);
+        if (c < 0) txt(x + 16, 150, 2, CINZA, "vazio");
+        else txt(x + 16, 150, 2, COR_RAR[loja_carta(c)->raridade], loja_carta(c)->nome);
+    }
+    int ini = u->equip_sel - 3;
+    if (ini > NCARTAS - 7) ini = NCARTAS - 7;
+    if (ini < 0) ini = 0;
+    for (int i = ini; i < NCARTAS && i < ini + 7; i++) {
+        int y = 215 + (i - ini) * 46, tem = u->loja.cartas[i];
+        const Carta *k = loja_carta(i);
+        caixa(250, y, 780, 40, i == u->equip_sel ? AMARELO : CINZA);
+        txt(268, y + 8, 2, tem ? COR_RAR[k->raridade] : CINZA, k->nome);
+        for (int s = 0; s < NSLOT_CARTA; s++)
+            if (u->equip[s] == i + 1) {
+                snprintf(t, sizeof t, "[%d]", s + 1);
+                txt(700 + s * 50, y + 8, 2, AMARELO, t);
+            }
+        snprintf(t, sizeof t, "x%d", tem);
+        txt(950, y + 8, 2, tem ? BRANCO : CINZA, t);
+    }
+    paragrafo(640, 550, 70, TELINHA, loja_carta(u->equip_sel)->efeito);
+    centro(640, 630, 1, CINZA, "Cada carta usada na partida é gasta do seu estoque.");
+    centro(640, 680, 1, CINZA, "Cima/baixo: carta   Esq/dir: quadrado   A: equipar   Y: limpar   B: voltar");
+}
+
+/* indice: todas as cartas que podem aparecer na loja, da mais comum a mais rara */
+static void tela_indice(const Ui *u)
+{
+    enum { LINHAS = 9, Y0 = 130, PASSO = 46 };
+    int ordem[NCARTAS], n = 0, tipos = 0;
+    for (int r = 0; r < N_RARIDADES; r++)
+        for (int i = 0; i < NCARTAS; i++)
+            if (loja_carta(i)->raridade == r) ordem[n++] = i;
+    for (int i = 0; i < NCARTAS; i++) tipos += u->loja.cartas[i] > 0;
+    int sel = u->ind_sel < 0 ? 0 : u->ind_sel >= NCARTAS ? NCARTAS - 1 : u->ind_sel;
+    int ini = sel - LINHAS / 2;
+    if (ini > NCARTAS - LINHAS) ini = NCARTAS - LINHAS;
+    if (ini < 0) ini = 0;
+    char t[96];
+    fundo_menu();
+    centro(640, 30, 4, BRANCO, "ÍNDICE DE CARTAS");
+    snprintf(t, sizeof t, "%d cartas no jogo   Você tem %d tipos   Carta %d de %d", NCARTAS, tipos, sel + 1, NCARTAS);
+    centro(640, 90, 1, CINZA, t);
+    for (int k = ini; k < NCARTAS && k < ini + LINHAS; k++) {
+        int c = ordem[k], y = Y0 + (k - ini) * PASSO, tem = u->loja.cartas[c];
+        const Carta *a = loja_carta(c);
+        caixa(150, y, 980, 40, k == sel ? AMARELO : CINZA);
+        txt(168, y + 8, 2, COR_RAR[a->raridade], a->nome);
+        txt(640, y + 14, 1, COR_RAR[a->raridade], loja_raridade(a->raridade));
+        snprintf(t, sizeof t, "%d fichas", a->preco);
+        txt(780, y + 14, 1, AMARELO, t);
+        snprintf(t, sizeof t, "%d.%d%%", loja_chance_carta(c) / 10, loja_chance_carta(c) % 10);
+        txt(920, y + 14, 1, TELINHA, t);
+        snprintf(t, sizeof t, "x%d", tem);
+        txt(1060, y + 8, 2, tem ? BRANCO : CINZA, t);
+    }
+    {
+        const Carta *a = loja_carta(ordem[sel]);
+        caixa(150, 555, 980, 100, COR_RAR[a->raridade]);
+        centro(640, 566, 2, COR_RAR[a->raridade], a->nome);
+        paragrafo(640, 604, 80, TELINHA, a->efeito);
+    }
+    centro(640, 690, 1, CINZA, "Cima/baixo: escolher carta   B: voltar   (valores: preço, chance na vitrine, quantas você tem)");
+}
+
 void ui_draw(const Ui *u)
 {
     if (u->tela == TELA_INTRO) intro(u);
@@ -717,5 +878,7 @@ void ui_draw(const Ui *u)
     else if (u->tela == TELA_CONFIG) config(u);
     else if (u->tela == TELA_LOJA) tela_loja(u);
     else if (u->tela == TELA_ESTAT) tela_estat(u);
+    else if (u->tela == TELA_CARTAS) tela_cartas(u);
+    else if (u->tela == TELA_INDICE) tela_indice(u);
     else jogo(u);
 }

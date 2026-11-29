@@ -35,7 +35,6 @@ void game_restantes(const Game *g, int *reais, int *festins)
 
 static void carregar(Game *g)
 {
-    char t[96];
     g->total = 2 + sorteio(g, 7);
     int reais = g->total / 2;
     for (int i = 0; i < g->total; i++) g->bala[i] = i < reais;
@@ -64,8 +63,6 @@ static void carregar(Game *g)
             g->cx_item[p][g->cx_n[p]++] = it;
         }
     }
-    snprintf(t, sizeof t, "Nova carga: %d reais e %d festins.", reais, g->total - reais);
-    diz(g, t);
 }
 
 static void nova_rodada(Game *g)

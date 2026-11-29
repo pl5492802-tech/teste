@@ -215,7 +215,9 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
         int itens = itens_fim(&u.g);
         ++u.cx_anim;
         if (u.cx_anim > 60 && u.cx_anim < itens && (qualquer & INPUT_GAMEPAD_A))
-            u.cx_anim = itens;
+            u.cx_anim = itens;                                  /* A pula a caixa de itens */
+        else if (u.cx_anim > itens + 10 && (qualquer & INPUT_GAMEPAD_A))
+            u.cx_anim = itens + BALAS_FIM;                      /* A pula a caixa de balas */
         if (u.cx_anim >= itens + BALAS_FIM) {
             u.cx_anim = -1;
             *espera = 0;

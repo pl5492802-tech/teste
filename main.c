@@ -80,6 +80,10 @@ static void registrar_partida(void)
             sv.sequencia = 0;
         }
     }
+    if (u.coop) loja_premio(&sv, 0, 0, 1);
+    else loja_premio(&sv, (u.g.rodada - 1) + (u.g.vencedor == EU), u.g.vencedor == EU, 0);
+    loja_sincronizar(&u.loja, &sv);
+    u.loja.pronta = 0;                /* a vitrine muda depois de cada partida */
     save_gravar(&sv);
 }
 
@@ -94,6 +98,8 @@ static void gravar_config(void)
 static void desenhar_stats(void)
 {
     char t[96];
+    snprintf(t, sizeof t, "X: Loja de cartas (%u fichas)", (unsigned)sv.fichas);
+    txt(24, 592, 1, 0xFFF8C848, t);
     snprintf(t, sizeof t, "Solo: %u partidas, %u vitorias, %u derrotas (melhor sequencia %u)",
              (unsigned)sv.solo_jogadas, (unsigned)sv.solo_vitorias, (unsigned)sv.solo_derrotas,
              (unsigned)sv.melhor_sequencia);
@@ -368,6 +374,13 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
             return 1;
         }
 #endif
+        if (novo[0] & INPUT_GAMEPAD_X) {
+            if (!u.loja.pronta) loja_renovar(&u.loja, u.quadro);
+            loja_sincronizar(&u.loja, &sv);
+            u.loja.aviso_t = 0;
+            u.tela = TELA_LOJA;
+            return 1;
+        }
         if (novo[0] & INPUT_GAMEPAD_A) {
             if (u.sel_menu == M_SAIR) return 0;
             if (u.sel_menu == M_CONFIG) u.tela = TELA_CONFIG;
@@ -384,6 +397,15 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
         if (u.sel_config == C_EFEITOS && lado) u.efeitos = (u.efeitos + lado + 4) % 4;
         if ((novo[0] & INPUT_GAMEPAD_B) || (u.sel_config == C_VOLTAR && (novo[0] & INPUT_GAMEPAD_A)))
             u.tela = TELA_MENU;
+    } else if (u.tela == TELA_LOJA) {
+        if (u.loja.aviso_t > 0) u.loja.aviso_t--;
+        if (novo[0] & INPUT_GAMEPAD_DPAD_LEFT) u.loja.sel = (u.loja.sel + LOJA_SLOTS - 1) % LOJA_SLOTS;
+        if (novo[0] & INPUT_GAMEPAD_DPAD_RIGHT) u.loja.sel = (u.loja.sel + 1) % LOJA_SLOTS;
+        int mudou = 0;
+        if (novo[0] & INPUT_GAMEPAD_A) mudou = loja_comprar(&u.loja, &sv);
+        if (novo[0] & INPUT_GAMEPAD_X) mudou |= loja_renovar_pago(&u.loja, &sv, u.quadro);
+        if (mudou) save_gravar(&sv);
+        if (novo[0] & INPUT_GAMEPAD_B) u.tela = TELA_MENU;
     } else if (qualquer & INPUT_GAMEPAD_BACK) {
 #ifdef JOGO_ONLINE
         if (on_ativo) sair_online();
@@ -467,6 +489,11 @@ int main(void)
     }
 
     save_carregar(&sv);
+    {
+        int tinha = sv.loja_ok;
+        loja_sincronizar(&u.loja, &sv);
+        if (!tinha) save_gravar(&sv);   /* grava as fichas iniciais */
+    }
     u.velocidade = sv.velocidade; u.vibracao = sv.vibracao;
     u.musica = sv.musica; u.efeitos = sv.efeitos;
     som_abrir();

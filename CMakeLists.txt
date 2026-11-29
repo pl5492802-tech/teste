@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 project(default C)
-# todo o codigo e os arquivos do jogo ficam na pasta source/
-set(SRC ${CMAKE_CURRENT_SOURCE_DIR}/source)
+# todo o codigo e os arquivos do jogo ficam na raiz do repositorio
+set(SRC ${CMAKE_CURRENT_SOURCE_DIR})
 # o atlas (as artes) vira um vetor C durante a compilacao
 add_custom_command(OUTPUT atlas_data.c
     COMMAND python3 ${SRC}/gerar_atlas.py ${SRC}/atlas.bin atlas_data.c

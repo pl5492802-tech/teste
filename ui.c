@@ -620,10 +620,66 @@ static void intro(const Ui *u)
     ret(0, 0, 1280, 720, (uint32_t)(255 - a) << 24);       /* preto por cima: entra e sai suave */
 }
 
+/* texto centrado, quebrando linhas entre palavras com no maximo "larg" letras */
+static void paragrafo(int cx, int y, int larg, uint32_t cor, const char *s)
+{
+    char linha[96];
+    while (*s) {
+        int i = 0, n = 0, corte = 0;
+        while (s[i] && i < (int)sizeof linha - 1) {
+            if (s[i] == ' ') corte = i;
+            if ((s[i] & 0xC0) != 0x80 && ++n > larg) break;
+            i++;
+        }
+        if (s[i] && corte) i = corte;
+        memcpy(linha, s, (size_t)i);
+        linha[i] = 0;
+        centro(cx, y, 1, cor, linha);
+        y += 24;
+        s += i;
+        while (*s == ' ') s++;
+    }
+}
+
+static void tela_loja(const Ui *u)
+{
+    static const uint32_t cor_rar[N_RARIDADES] = { 0xFFB0B0B0, 0xFF60A0F0, 0xFFC070F0, 0xFFF8C848 };
+    static const char *const aviso[] = { "", "Carta comprada!", "Fichas insuficientes.",
+        "Essa carta já foi vendida.", "Você já tem o máximo dessa carta.", "Vitrine renovada." };
+    const Loja *l = &u->loja;
+    char t[64];
+    fundo_menu();
+    centro(640, 50, 4, BRANCO, "LOJA DE CARTAS");
+    snprintf(t, sizeof t, "Fichas: %u", (unsigned)l->fichas);
+    centro(640, 130, 2, AMARELO, t);
+    for (int i = 0; i < LOJA_SLOTS; i++) {
+        int c = l->estoque[i], x = 40 + i * 305, cx = x + 142;
+        const Carta *k = loja_carta(c);
+        caixa(x, 190, 285, 360, i == l->sel ? AMARELO : CINZA);
+        centro(cx, 215, 1, cor_rar[k->raridade], loja_raridade(k->raridade));
+        paragrafo(cx, 260, 24, BRANCO, k->nome);
+        paragrafo(cx, 325, 24, TELINHA, k->efeito);
+        snprintf(t, sizeof t, "Você tem: %d", l->cartas[c]);
+        centro(cx, 460, 1, CINZA, t);
+        if (l->vendido[i]) {
+            centro(cx, 500, 2, VERMELHO, "VENDIDA");
+        } else {
+            snprintf(t, sizeof t, "%d fichas", k->preco);
+            centro(cx, 500, 2, AMARELO, t);
+        }
+    }
+    if (l->aviso_t > 0) centro(640, 580, 2, l->aviso == AV_COMPROU || l->aviso == AV_RENOVADA ? VERDE : VERMELHO,
+                               aviso[l->aviso]);
+    snprintf(t, sizeof t, "X: renovar a vitrine (%d ficha)", LOJA_RENOVAR);
+    centro(640, 640, 1, BRANCO, t);
+    centro(640, 680, 1, CINZA, "Esquerda/direita: escolher   A: comprar   B: voltar");
+}
+
 void ui_draw(const Ui *u)
 {
     if (u->tela == TELA_INTRO) intro(u);
     else if (u->tela == TELA_MENU) menu(u);
     else if (u->tela == TELA_CONFIG) config(u);
+    else if (u->tela == TELA_LOJA) tela_loja(u);
     else jogo(u);
 }

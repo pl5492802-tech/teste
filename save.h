@@ -2,7 +2,7 @@
 #define SAVE_H
 #include <stdint.h>
 
-#define SAVE_NCARTAS 11   /* quantidade de cartas da loja (ver loja.h) */
+#define SAVE_NCARTAS 22   /* quantidade de cartas da loja (ver loja.h) */
 
 /* Tudo o que o jogo grava no disco: estatisticas das partidas e as configuracoes. */
 typedef struct {

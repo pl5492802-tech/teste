@@ -1,7 +1,9 @@
 // Jogo de roleta para o Aurora (console RGH/JTAG), feito com o xsdk. Menu, controles e animacoes.
 #include <stdint.h>
+#include <stdio.h>
 
 #include "gfx.h"
+#include "save.h"
 #include "som.h"
 #include "sons.h"
 #include "ui.h"
@@ -10,6 +12,8 @@
 #include "xsdk/log.h"
 #include "xsdk/present.h"
 #include "xsdk/text.h"
+
+static Save sv;                       /* estatisticas e configuracoes gravadas */
 
 static Ui u = { .velocidade = 1, .vibracao = 1, .anim = -1, .item_anim = -1, .cx_anim = -1, .cam_anim = -1,
                 .musica = 2, .efeitos = 3, .tela = TELA_INTRO };
@@ -42,6 +46,47 @@ static void parar_vibracao(void)
 {
     vibrar(0, 0);
     vibrar(1, 0);
+}
+
+/* chamada uma vez quando uma partida acaba: atualiza as estatisticas e grava */
+static void registrar_partida(void)
+{
+    if (u.coop) {
+        sv.coop_jogadas++;
+        if (u.g.vencedor == EU) sv.coop_vitorias_j1++; else sv.coop_vitorias_j2++;
+    } else {
+        sv.solo_jogadas++;
+        sv.rodadas_ganhas += (uint32_t)(u.g.rodada - 1) + (u.g.vencedor == EU);
+        sv.rodadas_perdidas += (u.g.vencedor != EU);
+        if (u.g.vencedor == EU) {
+            sv.solo_vitorias++;
+            if (++sv.sequencia > sv.melhor_sequencia) sv.melhor_sequencia = sv.sequencia;
+        } else {
+            sv.solo_derrotas++;
+            sv.sequencia = 0;
+        }
+    }
+    save_gravar(&sv);
+}
+
+static void gravar_config(void)
+{
+    sv.velocidade = (uint8_t)u.velocidade; sv.vibracao = (uint8_t)u.vibracao;
+    sv.musica = (uint8_t)u.musica; sv.efeitos = (uint8_t)u.efeitos;
+    save_gravar(&sv);
+}
+
+/* resumo discreto no canto do menu */
+static void desenhar_stats(void)
+{
+    char t[96];
+    snprintf(t, sizeof t, "Solo: %u partidas, %u vitorias, %u derrotas (melhor sequencia %u)",
+             (unsigned)sv.solo_jogadas, (unsigned)sv.solo_vitorias, (unsigned)sv.solo_derrotas,
+             (unsigned)sv.melhor_sequencia);
+    txt(24, 664, 1, 0xFFFFFFFF, t);
+    snprintf(t, sizeof t, "Duelo: %u partidas (J1 %u x %u J2)", (unsigned)sv.coop_jogadas,
+             (unsigned)sv.coop_vitorias_j1, (unsigned)sv.coop_vitorias_j2);
+    txt(24, 688, 1, 0xFFFFFFFF, t);
 }
 
 static void comecar(int coop)
@@ -207,6 +252,9 @@ int main(void)
         return 1;
     }
 
+    save_carregar(&sv);
+    u.velocidade = sv.velocidade; u.vibracao = sv.vibracao;
+    u.musica = sv.musica; u.efeitos = sv.efeitos;
     som_abrir();
     static Ui anterior;
     anterior = u;
@@ -225,6 +273,8 @@ int main(void)
         if (!atualizar(novo, agora, tem2, &espera)) break;
         som_volume(u.musica, u.efeitos);
         sons_do_jogo(&anterior, &u);
+        if (u.tela == TELA_JOGO && u.g.fim && !anterior.g.fim) registrar_partida();
+        if (anterior.tela == TELA_CONFIG && u.tela != TELA_CONFIG) gravar_config();
         anterior = u;
 
         uint32_t endereco;
@@ -232,6 +282,7 @@ int main(void)
         xsdk_gpu_set_target(largura, altura);
         gfx_frame(((int)largura - 1280) / 2, ((int)altura - 720) / 2);
         ui_draw(&u);
+        if (u.tela == TELA_MENU) desenhar_stats();
         xsdk_gpu_resolve(endereco, largura, altura, 0xFF000000);
         xsdk_present_end();
     }

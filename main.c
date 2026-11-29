@@ -4,6 +4,9 @@
 
 #include "gfx.h"
 #include "save.h"
+#ifdef JOGO_ONLINE
+#include "rede.h"
+#endif
 #include "som.h"
 #include "sons.h"
 #include "ui.h"
@@ -14,6 +17,17 @@
 #include "xsdk/text.h"
 
 static Save sv;                       /* estatisticas e configuracoes gravadas */
+
+#ifdef JOGO_ONLINE
+enum { LOBBY_MENU = 1, LOBBY_ESPERA, LOBBY_BUSCA, LOBBY_ENTRANDO };
+enum { L_CRIAR, L_PROCURAR, L_VOLTAR, L_TOTAL };
+static int lobby;                     /* 0: fora do System Link; senao, qual tela dele */
+static int lobby_sel, partida_sel, aviso_t;
+static const char *aviso;
+static int on_ativo, on_lado;         /* partida online em andamento; lado 0 = anfitriao = Jogador 1 */
+#else
+#define on_ativo 0
+#endif
 
 static Ui u = { .velocidade = 1, .vibracao = 1, .anim = -1, .item_anim = -1, .cx_anim = -1, .cam_anim = -1,
                 .musica = 2, .efeitos = 3, .tela = TELA_INTRO };
@@ -89,9 +103,9 @@ static void desenhar_stats(void)
     txt(24, 688, 1, 0xFFFFFFFF, t);
 }
 
-static void comecar(int coop)
+static void comecar_seed(int coop, unsigned int seed)
 {
-    game_reset(&u.g, u.quadro);       /* o momento do botao sorteia a partida */
+    game_reset(&u.g, seed);
     u.coop = u.g.duelo = coop;
     u.sel_acao = A_OUTRO;
     u.espiando = u.nos_itens = u.sel_item = 0;
@@ -101,17 +115,30 @@ static void comecar(int coop)
     u.tela = TELA_JOGO;
 }
 
+static void comecar(int coop)
+{
+    comecar_seed(coop, u.quadro);     /* o momento do botao sorteia a partida */
+}
+
 static void passo(int *sel, uint16_t novo, int total)
 {
     if (novo & INPUT_GAMEPAD_DPAD_UP) *sel = (*sel + total - 1) % total;
     if (novo & INPUT_GAMEPAD_DPAD_DOWN) *sel = (*sel + 1) % total;
 }
 
-/* aplica uma acao; se houve tiro, comeca a animacao */
-static void agir(int acao)
+/* aplica uma acao; se houve tiro, comeca a animacao. local: foi esta pessoa quem jogou
+   (online, a jogada vai para o outro console); senao veio da rede, com o quadrado do item em slot */
+static void aplicar(int acao, int slot, int local)
 {
     Game antes = u.g;
+    if (!local) u.g.escolhido = slot >= 0 && slot < MAX_ITENS ? slot : -1;
+    int escolhido = u.g.escolhido;    /* game_act zera */
     if (!game_act(&u.g, acao)) return;
+#ifdef JOGO_ONLINE
+    if (on_ativo && local) rede_enviar(MSG_ACAO, acao, acao >= A_ITEM ? escolhido : 255, 0);
+#else
+    (void)escolhido;
+#endif
     if (u.g.ev != antes.ev) {
         u.antes = antes;
         u.anim = 0;
@@ -120,6 +147,11 @@ static void agir(int acao)
     } else if (u.g.evi != antes.evi) {
         u.item_anim = 0;
     }
+}
+
+static void agir(int acao)
+{
+    aplicar(acao, -1, 1);
 }
 
 /* na vez de uma pessoa: cima/baixo escolhem a mira; esquerda vai para os quadrados
@@ -161,15 +193,181 @@ static void jogar(uint16_t b)
     }
 }
 
+#ifdef JOGO_ONLINE
+static void sair_online(void)
+{
+    rede_cancelar();
+    on_ativo = 0;
+    lobby = 0;
+    u.tela = TELA_MENU;
+    u.anim = u.item_anim = u.cx_anim = u.cam_anim = -1;
+    parar_vibracao();
+}
+
+static void avisar(const char *t)
+{
+    aviso = t;
+    aviso_t = 240;
+}
+
+static void iniciar_online(int lado)
+{
+    on_lado = lado;
+    on_ativo = 1;
+    lobby = 0;
+    comecar_seed(1, rede_seed());     /* o duelo, com a semente que os dois consoles combinaram */
+}
+
+/* a cada quadro: roda a rede e trata queda de conexao */
+static void online_poll(void)
+{
+    if (aviso_t > 0) aviso_t--;
+    if (!lobby && !on_ativo) return;
+    rede_atualizar();
+    if (rede_estado() != R_ERRO) return;
+    int e = rede_erro();
+    avisar(e == ERRO_SAIU ? "O outro jogador saiu da partida." :
+           e == ERRO_CHEIA ? "Essa partida já está cheia." :
+           e == ERRO_SOCKET ? "Erro na rede." : "Conexão perdida.");
+    int estava = on_ativo;
+    rede_cancelar();
+    if (estava) sair_online();
+    else lobby = LOBBY_MENU;
+}
+
+static void atualizar_lobby(uint16_t novo)
+{
+    if (lobby == LOBBY_MENU) {
+        passo(&lobby_sel, novo, L_TOTAL);
+        if (novo & INPUT_GAMEPAD_B) {
+            lobby = 0;
+        } else if (novo & INPUT_GAMEPAD_A) {
+            if (lobby_sel == L_VOLTAR) lobby = 0;
+            else if (!rede_iniciar(REDE_PORTA)) avisar("Não foi possível abrir a rede.");
+            else if (lobby_sel == L_CRIAR) {
+                rede_hospedar(u.quadro);
+                lobby = LOBBY_ESPERA;
+            } else {
+                rede_buscar();
+                partida_sel = 0;
+                lobby = LOBBY_BUSCA;
+            }
+        }
+    } else if (lobby == LOBBY_ESPERA) {
+        if (novo & INPUT_GAMEPAD_B) { rede_cancelar(); lobby = LOBBY_MENU; }
+        else if (rede_estado() == R_JOGANDO) iniciar_online(0);
+    } else if (lobby == LOBBY_BUSCA) {
+        RedePartida v[8];
+        int n = rede_partidas(v, 8);
+        if (partida_sel >= n) partida_sel = n ? n - 1 : 0;
+        passo(&partida_sel, novo, n ? n : 1);
+        if (novo & INPUT_GAMEPAD_B) { rede_cancelar(); lobby = LOBBY_MENU; }
+        else if ((novo & INPUT_GAMEPAD_A) && n) { rede_entrar(partida_sel); lobby = LOBBY_ENTRANDO; }
+    } else if (lobby == LOBBY_ENTRANDO) {
+        if (novo & INPUT_GAMEPAD_B) { rede_cancelar(); lobby = LOBBY_MENU; }
+        else if (rede_estado() == R_JOGANDO) iniciar_online(1);
+    }
+}
+
+/* partida online: na minha vez jogo com o controle 1; na do outro, espero a jogada chegar */
+static void online_turno(uint16_t novo, uint16_t segura)
+{
+    u.falta_controle = 0;
+    if (u.g.vez == on_lado) {
+        u.espiando = !!(segura & INPUT_GAMEPAD_Y);
+        jogar(novo);
+        return;
+    }
+    u.espiando = 0;
+    RedeMsg m;
+    if (rede_receber(&m) && m.tipo == MSG_ACAO) aplicar(m.acao, m.slot, 0);
+}
+
+/* fim da partida: o anfitriao (A) comeca a revanche; B sai */
+static void online_fim(uint16_t novo)
+{
+    RedeMsg m;
+    if (novo & INPUT_GAMEPAD_B) {
+        sair_online();
+    } else if (on_lado == 0) {
+        if (novo & INPUT_GAMEPAD_A) {
+            unsigned int seed = u.quadro * 2654435761u + rede_seed();
+            if (rede_enviar(MSG_NOVA, 0, 255, seed)) comecar_seed(1, seed);
+        }
+    } else if (rede_receber(&m) && m.tipo == MSG_NOVA) {
+        comecar_seed(1, m.seed);
+    }
+}
+
+static void desenhar_lobby(void)
+{
+    char t[96];
+    const uint32_t branco = 0xFFFFFFFF, ouro = 0xFFFFD040, cinza = 0xFFB0B0B0;
+    txt(400, 110, 3, branco, "SYSTEM LINK");
+    if (lobby == LOBBY_MENU) {
+        static const char *const item[L_TOTAL] = { "Criar partida", "Procurar partidas", "Voltar" };
+        for (int i = 0; i < L_TOTAL; i++)
+            txt(400, 240 + i * 56, 2, i == lobby_sel ? ouro : branco, item[i]);
+        txt(400, 460, 1, cinza, "Dois consoles na mesma rede: um cria a partida, o outro procura e entra.");
+    } else if (lobby == LOBBY_ESPERA) {
+        txt(400, 240, 2, branco, "Aguardando outro jogador...");
+        txt(400, 300, 1, cinza, "O outro console deve escolher \"Procurar partidas\".");
+        txt(400, 460, 1, cinza, "B: cancelar");
+    } else if (lobby == LOBBY_BUSCA) {
+        RedePartida v[8];
+        int n = rede_partidas(v, 8);
+        if (!n) txt(400, 240, 2, branco, "Procurando partidas na rede...");
+        for (int i = 0; i < n; i++) {
+            char ip[24];
+            rede_ip_texto(v[i].ip, ip, sizeof ip);
+            snprintf(t, sizeof t, "%s  (%s)", v[i].nome, ip);
+            txt(400, 240 + i * 48, 2, i == partida_sel ? ouro : branco, t);
+        }
+        txt(400, 560 - 60, 1, cinza, "Cima/baixo: escolher    A: entrar    B: voltar");
+    } else {
+        txt(400, 240, 2, branco, "Entrando na partida...");
+        txt(400, 460, 1, cinza, "B: cancelar");
+    }
+    if (aviso_t > 0) txt(400, 540, 2, 0xFFFF6060, aviso);
+}
+
+/* por cima do menu e do jogo */
+static void desenhar_online(void)
+{
+    if (u.tela == TELA_MENU) txt(24, 640, 1, 0xFFFFFFFF, "Y: System Link (jogo online)");
+    if (on_ativo && u.tela == TELA_JOGO) {
+        char t[64];
+        snprintf(t, sizeof t, "System Link - você é o Jogador %d", on_lado + 1);
+        txt(24, 696, 1, 0xFFFFFFFF, t);
+        if (!u.g.fim && u.g.vez != on_lado && u.anim < 0 && u.cx_anim < 0 && u.item_anim < 0)
+            txt(24, 672, 1, 0xFFFFD040, "Aguardando a jogada do outro jogador...");
+    }
+    if (aviso_t > 0) txt(24, 616, 2, 0xFFFF6060, aviso);
+}
+#endif
+
 /* devolve 0 para sair do jogo */
 static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2, int *espera)
 {
     uint16_t qualquer = novo[0] | novo[1];
 
+#ifdef JOGO_ONLINE
+    if (lobby) {
+        atualizar_lobby(novo[0]);
+        return 1;
+    }
+#endif
     if (u.tela == TELA_INTRO) {
         if (++u.intro_t >= INTRO_FIM || (qualquer & INPUT_GAMEPAD_A)) u.tela = TELA_MENU;
     } else if (u.tela == TELA_MENU) {
         passo(&u.sel_menu, novo[0], M_TOTAL);
+#ifdef JOGO_ONLINE
+        if (novo[0] & INPUT_GAMEPAD_Y) {
+            lobby = LOBBY_MENU;
+            lobby_sel = 0;
+            return 1;
+        }
+#endif
         if (novo[0] & INPUT_GAMEPAD_A) {
             if (u.sel_menu == M_SAIR) return 0;
             if (u.sel_menu == M_CONFIG) u.tela = TELA_CONFIG;
@@ -187,13 +385,20 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
         if ((novo[0] & INPUT_GAMEPAD_B) || (u.sel_config == C_VOLTAR && (novo[0] & INPUT_GAMEPAD_A)))
             u.tela = TELA_MENU;
     } else if (qualquer & INPUT_GAMEPAD_BACK) {
+#ifdef JOGO_ONLINE
+        if (on_ativo) sair_online();
+#endif
         u.tela = TELA_MENU;
         u.anim = u.item_anim = u.cx_anim = u.cam_anim = -1;
         parar_vibracao();
     } else if (u.anim >= 0) {
         u.anim++;
-        if (u.anim == ANIM_IMPACTO && u.g.ev_real && u.vibracao)
-            vibrar(u.coop ? u.g.ev_alvo : 0, 50000);   /* treme quem levou o tiro */
+        if (u.anim == ANIM_IMPACTO && u.g.ev_real && u.vibracao) {
+            if (!on_ativo) vibrar(u.coop ? u.g.ev_alvo : 0, 50000);   /* treme quem levou o tiro */
+#ifdef JOGO_ONLINE
+            else if (u.g.ev_alvo == on_lado) vibrar(0, 50000);        /* online: so o meu controle */
+#endif
+        }
         if (u.anim == ANIM_IMPACTO + 20) parar_vibracao();
         if (u.anim >= ANIM_FIM) {
             u.anim = -1;
@@ -226,8 +431,15 @@ static int atualizar(const uint16_t novo[2], const uint16_t segura[2], int tem2,
         u.cx_vista = u.g.cx;            /* caixa nova: abre antes de continuar */
         u.cx_anim = 0;
     } else if (u.g.fim) {
+#ifdef JOGO_ONLINE
+        if (on_ativo) { online_fim(novo[0]); return 1; }
+#endif
         if (qualquer & INPUT_GAMEPAD_A) comecar(u.coop);
         if (qualquer & INPUT_GAMEPAD_B) u.tela = TELA_MENU;
+#ifdef JOGO_ONLINE
+    } else if (on_ativo) {
+        online_turno(novo[0], segura[0]);
+#endif
     } else if (!u.coop && u.g.vez == RIVAL) {
         static const int pausa[3] = { 180, 110, 55 };
         if (++*espera >= pausa[u.velocidade]) {
@@ -272,10 +484,13 @@ int main(void)
             novo[i] = agora[i] & ~antes[i];
             antes[i] = agora[i];
         }
+#ifdef JOGO_ONLINE
+        online_poll();
+#endif
         if (!atualizar(novo, agora, tem2, &espera)) break;
         som_volume(u.musica, u.efeitos);
         sons_do_jogo(&anterior, &u);
-        if (u.tela == TELA_JOGO && u.g.fim && !anterior.g.fim) registrar_partida();
+        if (u.tela == TELA_JOGO && u.g.fim && !anterior.g.fim && !on_ativo) registrar_partida();
         if (anterior.tela == TELA_CONFIG && u.tela != TELA_CONFIG) gravar_config();
         anterior = u;
 
@@ -283,8 +498,18 @@ int main(void)
         if (!NT_SUCCESS(xsdk_present_begin(&endereco, 5000))) break;
         xsdk_gpu_set_target(largura, altura);
         gfx_frame(((int)largura - 1280) / 2, ((int)altura - 720) / 2);
-        ui_draw(&u);
-        if (u.tela == TELA_MENU) desenhar_stats();
+#ifdef JOGO_ONLINE
+        if (lobby) {
+            desenhar_lobby();             /* a tela do System Link e so texto, sobre o fundo preto */
+        } else
+#endif
+        {
+            ui_draw(&u);
+            if (u.tela == TELA_MENU) desenhar_stats();
+#ifdef JOGO_ONLINE
+            desenhar_online();
+#endif
+        }
         xsdk_gpu_resolve(endereco, largura, altura, 0xFF000000);
         xsdk_present_end();
     }

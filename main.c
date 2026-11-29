@@ -19,8 +19,11 @@
 static Save sv;                       /* estatisticas e configuracoes gravadas */
 
 #ifdef JOGO_ONLINE
-enum { LOBBY_MENU = 1, LOBBY_ESPERA, LOBBY_BUSCA, LOBBY_ENTRANDO };
-enum { L_CRIAR, L_PROCURAR, L_VOLTAR, L_TOTAL };
+enum { LOBBY_MENU = 1, LOBBY_ESPERA, LOBBY_BUSCA, LOBBY_ENTRANDO, LOBBY_CODIGO };
+enum { L_NET_CRIAR, L_NET_ENTRAR, L_CRIAR, L_PROCURAR, L_VOLTAR, L_TOTAL };
+static int por_internet, digito_sel;
+static int digito[6];
+static uint32_t codigo_sala;
 static int lobby;                     /* 0: fora do System Link; senao, qual tela dele */
 static int lobby_sel, partida_sel, aviso_t;
 static const char *aviso;
@@ -232,7 +235,9 @@ static void online_poll(void)
     rede_atualizar();
     if (rede_estado() != R_ERRO) return;
     int e = rede_erro();
-    avisar(e == ERRO_SAIU ? "O outro jogador saiu da partida." :
+    avisar(e == ERRO_SERVIDOR ? rede_falha() :
+           e == ERRO_SEM_SALA ? "Sala não encontrada ou já cheia." :
+           e == ERRO_SAIU ? "O outro jogador saiu da partida." :
            e == ERRO_CHEIA ? "Essa partida já está cheia." :
            e == ERRO_SOCKET ? "Erro na rede." : "Conexão perdida.");
     int estava = on_ativo;
@@ -248,8 +253,17 @@ static void atualizar_lobby(uint16_t novo)
         if (novo & INPUT_GAMEPAD_B) {
             lobby = 0;
         } else if (novo & INPUT_GAMEPAD_A) {
+            por_internet = lobby_sel == L_NET_CRIAR || lobby_sel == L_NET_ENTRAR;
+            aviso_t = 0;
             if (lobby_sel == L_VOLTAR) lobby = 0;
-            else if (!rede_iniciar(REDE_PORTA)) avisar(rede_falha());
+            else if (lobby_sel == L_NET_CRIAR) {
+                codigo_sala = rede_codigo_novo();
+                if (rede_sala_criar(codigo_sala)) lobby = LOBBY_ESPERA;
+                else avisar(rede_falha());
+            } else if (lobby_sel == L_NET_ENTRAR) {
+                digito_sel = 0;
+                lobby = LOBBY_CODIGO;
+            } else if (!rede_iniciar(REDE_PORTA)) avisar(rede_falha());
             else if (lobby_sel == L_CRIAR) {
                 rede_hospedar(u.quadro);
                 lobby = LOBBY_ESPERA;
@@ -258,6 +272,20 @@ static void atualizar_lobby(uint16_t novo)
                 partida_sel = 0;
                 lobby = LOBBY_BUSCA;
             }
+        }
+    } else if (lobby == LOBBY_CODIGO) {
+        if (novo & INPUT_GAMEPAD_DPAD_LEFT) digito_sel = (digito_sel + 5) % 6;
+        if (novo & INPUT_GAMEPAD_DPAD_RIGHT) digito_sel = (digito_sel + 1) % 6;
+        if (novo & INPUT_GAMEPAD_DPAD_UP) digito[digito_sel] = (digito[digito_sel] + 1) % 10;
+        if (novo & INPUT_GAMEPAD_DPAD_DOWN) digito[digito_sel] = (digito[digito_sel] + 9) % 10;
+        if (novo & INPUT_GAMEPAD_B) {
+            lobby = LOBBY_MENU;
+        } else if (novo & INPUT_GAMEPAD_A) {
+            uint32_t c = 0;
+            for (int i = 0; i < 6; i++) c = c * 10 + (uint32_t)digito[i];
+            if (c < 100000) avisar("O código não começa com zero.");
+            else if (!rede_sala_entrar(c)) avisar(rede_falha());
+            else { aviso_t = 0; lobby = LOBBY_ENTRANDO; }
         }
     } else if (lobby == LOBBY_ESPERA) {
         if (novo & INPUT_GAMEPAD_B) { rede_cancelar(); lobby = LOBBY_MENU; }
@@ -309,15 +337,33 @@ static void desenhar_lobby(void)
 {
     char t[96];
     const uint32_t branco = 0xFFFFFFFF, ouro = 0xFFFFD040, cinza = 0xFFB0B0B0;
-    txt(400, 110, 3, branco, "SYSTEM LINK");
+    txt(400, 110, 3, branco, "JOGO ONLINE");
     if (lobby == LOBBY_MENU) {
-        static const char *const item[L_TOTAL] = { "Criar partida", "Procurar partidas", "Voltar" };
+        static const char *const item[L_TOTAL] = {
+            "Internet: criar sala", "Internet: entrar com código",
+            "Rede local: criar partida", "Rede local: procurar", "Voltar" };
         for (int i = 0; i < L_TOTAL; i++)
-            txt(400, 240 + i * 56, 2, i == lobby_sel ? ouro : branco, item[i]);
-        txt(400, 460, 1, cinza, "Dois consoles na mesma rede: um cria a partida, o outro procura e entra.");
+            txt(400, 200 + i * 56, 2, i == lobby_sel ? ouro : branco, item[i]);
+        txt(400, 500, 1, cinza, "Um jogador cria, o outro entra.");
+    } else if (lobby == LOBBY_CODIGO) {
+        txt(400, 200, 2, branco, "Digite o código da sala");
+        for (int i = 0; i < 6; i++) {
+            snprintf(t, sizeof t, "%d", digito[i]);
+            txt(400 + i * 56, 300, 3, i == digito_sel ? ouro : branco, t);
+        }
+        txt(400, 460, 1, cinza, "Esquerda/direita: posição    Cima/baixo: número");
+        txt(400, 490, 1, cinza, "A: entrar    B: voltar");
     } else if (lobby == LOBBY_ESPERA) {
-        txt(400, 240, 2, branco, "Aguardando outro jogador...");
-        txt(400, 300, 1, cinza, "O outro console deve escolher \"Procurar partidas\".");
+        if (!por_internet) {
+            txt(400, 240, 2, branco, "Aguardando outro jogador...");
+            txt(400, 300, 1, cinza, "O outro console deve escolher \"Rede local: procurar\".");
+        } else if (!rede_servidor_ok()) {
+            txt(400, 240, 2, branco, "Conectando ao servidor...");
+        } else {
+            snprintf(t, sizeof t, "Código da sala: %06u", (unsigned)codigo_sala);
+            txt(400, 240, 3, ouro, t);
+            txt(400, 330, 1, cinza, "Passe o código para o amigo. Aguardando...");
+        }
         txt(400, 460, 1, cinza, "B: cancelar");
     } else if (lobby == LOBBY_BUSCA) {
         RedePartida v[8];
@@ -331,19 +377,20 @@ static void desenhar_lobby(void)
         }
         txt(400, 560 - 60, 1, cinza, "Cima/baixo: escolher    A: entrar    B: voltar");
     } else {
-        txt(400, 240, 2, branco, "Entrando na partida...");
+        txt(400, 240, 2, branco, por_internet && !rede_servidor_ok() ?
+            "Conectando ao servidor..." : "Entrando na partida...");
         txt(400, 460, 1, cinza, "B: cancelar");
     }
-    if (aviso_t > 0) txt(400, 540, 2, 0xFFFF6060, aviso);
+    if (aviso_t > 0) txt(400, 560, 2, 0xFFFF6060, aviso);
 }
 
 /* por cima do menu e do jogo */
 static void desenhar_online(void)
 {
-    if (u.tela == TELA_MENU) txt(24, 640, 1, 0xFFFFFFFF, "Y: System Link (jogo online)");
+    if (u.tela == TELA_MENU) txt(24, 640, 1, 0xFFFFFFFF, "Y: Jogo online");
     if (on_ativo && u.tela == TELA_JOGO) {
         char t[64];
-        snprintf(t, sizeof t, "System Link - você é o Jogador %d", on_lado + 1);
+        snprintf(t, sizeof t, "Online - você é o Jogador %d", on_lado + 1);
         txt(24, 696, 1, 0xFFFFFFFF, t);
         if (!u.g.fim && u.g.vez != on_lado && u.anim < 0 && u.cx_anim < 0 && u.item_anim < 0)
             txt(24, 672, 1, 0xFFFFD040, "Aguardando a jogada do outro jogador...");

@@ -1,4 +1,4 @@
-// System Link: partidas pela rede local, em UDP.
+// System Link: partidas pela rede local, em UDP. Internet: os mesmos pacotes, repassados por MQTT.
 // Um console cria a partida e responde as buscas; o outro procura (broadcast), escolhe e entra.
 // Depois so trafegam as jogadas: o jogo e deterministico (mesma semente, mesmas acoes na mesma
 // ordem), entao os dois lados chegam sempre ao mesmo estado.
@@ -9,12 +9,17 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <netdb.h>
+#include <poll.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "rede.h"
 
 #ifdef REDE_PC
 #include <pthread.h>
 #include <stdlib.h>
+#include <sys/random.h>
 #define LOG(t) fprintf(stderr, "%s\n", (t))
 #else
 #include "xsdk/kernel.h"
@@ -30,7 +35,16 @@ enum {
     /* tempos em quadros (60 por segundo) */
     BUSCA_CADA = 60, PARTIDA_VALE = 240, ENTRAR_CADA = 30, ENTRAR_LIMITE = 300,
     REENVIO = 12, PING_CADA = 30, SILENCIO = 300,
+    /* pela internet o caminho e mais longo: prazos maiores */
+    NET_REENVIO = 120, NET_PING_CADA = 90, NET_SILENCIO = 900, NET_ENTRAR_CADA = 60,
+    NET_ENTRAR_LIMITE = 900, NET_PARTIDA_VALE = 600, NET_BUSCA_LIMITE = 1200,
+    NET_SAIDA = 32, MQTT_BUF = 512,
 };
+
+/* servidor publico de testes: os dois consoles precisam usar o mesmo */
+#define SERVIDOR "broker.hivemq.com"
+#define SERVIDOR_PORTA "1883"
+#define TOPICO "bkroleta-x360/v1/sala/"
 
 typedef struct { uint8_t b[RX_MAX]; int n; uint32_t ip; uint16_t porta; } Pacote;
 typedef struct { uint16_t seq; uint8_t tipo, acao, slot; uint32_t seed; } Envio;
@@ -67,6 +81,21 @@ static uint32_t xorshift(void) { xs ^= xs << 13; xs ^= xs >> 17; xs ^= xs << 5; 
 void rede_teste_perda(int p) { perda_pct = p; }
 #endif
 
+/* ---- internet: o jogo e a thread da internet conversam por dois aneis ---- */
+typedef struct { uint8_t b[RX_MAX]; int n; uint32_t destino, geracao; } Saida;
+static Pacote net_in[RX_ANEL];                    /* escrito pela thread, lido pelo jogo */
+static volatile uint32_t ni_escrita, ni_leitura;
+static Saida net_out[NET_SAIDA];                  /* escrito pelo jogo, lido pela thread */
+static volatile uint32_t no_escrita, no_leitura;
+static volatile uint32_t net_sala, net_geracao;   /* sala pedida (0 = nenhuma) */
+static volatile uint32_t net_pronta, net_caiu;    /* geracao que conectou / que falhou */
+static int online, net_thread_ativa;
+static uint32_t meu_id, t_procura;
+static const char *servidor = SERVIDOR, *servidor_porta = SERVIDOR_PORTA;
+#ifdef REDE_PC
+void rede_teste_servidor(const char *n, const char *p) { servidor = n; servidor_porta = p; }
+#endif
+
 /* host <-> rede; o console e big-endian, o PC dos testes nao */
 static uint16_t h16(uint16_t v)
 {
@@ -100,10 +129,20 @@ static int cabecalho(uint8_t *b, int tipo)
 
 static void enviar_para(uint32_t ip, uint16_t porta, const uint8_t *b, int n)
 {
-    if (sock < 0) return;
+    if (!online && sock < 0) return;
 #ifdef REDE_PC
     if (perda_pct && (int)(xorshift() % 100) < perda_pct) return;
 #endif
+    if (online) {                                 /* pela internet, "ip" e o id do outro console */
+        uint32_t prox = (no_escrita + 1) % NET_SAIDA;
+        if (prox == no_leitura || n > RX_MAX) return;     /* cheio: o reenvio cobre */
+        Saida *s = &net_out[no_escrita];
+        memcpy(s->b, b, (size_t)n);
+        s->n = n; s->destino = ip; s->geracao = net_geracao;
+        __sync_synchronize();
+        no_escrita = prox;
+        return;
+    }
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
@@ -146,17 +185,233 @@ static uint32_t receptor(void *contexto)
     }
 }
 
+/* ---- thread da internet: MQTT 3.1.1 sobre TCP, so com QoS 0 ---- */
+
+static void dormir(int ms)
+{
+    struct timespec t = { ms / 1000, (long)(ms % 1000) * 1000000L };
+    nanosleep(&t, 0);
+}
+
+static uint32_t segundos(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint32_t)t.tv_sec;
+}
+
+static int mandar_tudo(int s, const uint8_t *b, int n)
+{
+    while (n > 0) {
+#ifdef REDE_PC
+        int r = (int)send(s, b, (size_t)n, MSG_NOSIGNAL);
+#else
+        int r = (int)send(s, b, (size_t)n, 0);
+#endif
+        if (r <= 0) return 0;
+        b += r; n -= r;
+    }
+    return 1;
+}
+
+/* pacote MQTT curto: tipo, tamanho (1 ou 2 bytes), corpo */
+static int mqtt_mandar(int s, int tipo, const uint8_t *corpo, int n)
+{
+    uint8_t b[160];
+    int i = 0;
+    if (n > (int)sizeof b - 3) return 0;
+    b[i++] = (uint8_t)tipo;
+    if (n >= 128) { b[i++] = (uint8_t)(n % 128 | 128); b[i++] = (uint8_t)(n / 128); }
+    else b[i++] = (uint8_t)n;
+    if (n) memcpy(b + i, corpo, (size_t)n);
+    return mandar_tudo(s, b, i + n);
+}
+
+static int por_texto(uint8_t *b, const char *t)
+{
+    int n = (int)strlen(t);
+    p16(b, (uint16_t)n);
+    memcpy(b + 2, t, (size_t)n);
+    return n + 2;
+}
+
+static void net_falhou(uint32_t ger, const char *etapa)
+{
+    if (ger != net_geracao) return;
+    snprintf(falha_txt, sizeof falha_txt, "Internet: %s (erro %d)", etapa, errno);
+    LOG(falha_txt);
+    __sync_synchronize();
+    net_caiu = ger;
+}
+
+/* mensagem da sala: [de 4][para 4][pacote do jogo] */
+static void net_chegou(const uint8_t *d, int n, uint32_t ger)
+{
+    if (n < 8 + CAB || n > 8 + RX_MAX || ger != net_geracao) return;
+    uint32_t de = g32(d), para = g32(d + 4);
+    if (de == meu_id || (para != meu_id && para != 0xFFFFFFFFu)) return;
+    d += 8; n -= 8;
+    if (d[0] != 'B' || d[1] != 'K' || d[2] != 'S' || d[3] != 'L' || d[4] != VERSAO) return;
+#ifdef REDE_PC
+    if (perda_pct && (int)(xorshift() % 100) < perda_pct) return;
+#endif
+    uint32_t prox = (ni_escrita + 1) % RX_ANEL;
+    if (prox == ni_leitura) return;
+    Pacote *p = &net_in[ni_escrita];
+    memcpy(p->b, d, (size_t)n);
+    p->n = n; p->ip = de; p->porta = 0;
+    __sync_synchronize();
+    ni_escrita = prox;
+}
+
+/* uma conexao inteira, do comeco ate a sala mudar ou algo falhar */
+static void net_sessao(uint32_t sala, uint32_t ger)
+{
+    struct addrinfo dica, *achou = 0;
+    memset(&dica, 0, sizeof dica);
+    dica.ai_family = AF_INET;
+    dica.ai_socktype = SOCK_STREAM;
+    errno = 0;
+    if (getaddrinfo(servidor, servidor_porta, &dica, &achou) != 0 || !achou) {
+        net_falhou(ger, "servidor nao encontrado");
+        return;
+    }
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) { net_falhou(ger, "socket falhou"); freeaddrinfo(achou); return; }
+    struct timeval prazo = { 8, 0 };
+    (void)setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &prazo, sizeof prazo);
+    int r = connect(s, achou->ai_addr, achou->ai_addrlen);
+    freeaddrinfo(achou);
+    if (r < 0) { net_falhou(ger, "sem conexao"); close(s); return; }
+
+    char topico[48], id[24];
+    snprintf(topico, sizeof topico, TOPICO "%06u", (unsigned)sala);
+    snprintf(id, sizeof id, "bk%08X", (unsigned)meu_id);
+
+    uint8_t c[128];
+    int n = por_texto(c, "MQTT");
+    c[n++] = 4; c[n++] = 2;                       /* versao 3.1.1, sessao limpa */
+    p16(c + n, 60); n += 2;                       /* keep-alive */
+    n += por_texto(c + n, id);
+    if (!mqtt_mandar(s, 0x10, c, n)) { net_falhou(ger, "envio falhou"); close(s); return; }
+
+    uint8_t rx[MQTT_BUF];
+    int tem = 0, pular = 0, pronta = 0;
+    uint32_t inicio = segundos(), ultimo_rx = inicio, ultimo_ping = inicio;
+
+    for (;;) {
+        int saindo = ger != net_geracao;
+        while (no_leitura != no_escrita) {        /* o que o jogo pediu para enviar */
+            __sync_synchronize();
+            Saida *q = &net_out[no_leitura];
+            if ((int32_t)(q->geracao - ger) > 0) break;   /* ja e da proxima sala */
+            if (q->geracao == ger && !pronta) break;
+            if (q->geracao == ger) {
+                int m = por_texto(c, topico);
+                p32(c + m, meu_id); p32(c + m + 4, q->destino);
+                memcpy(c + m + 8, q->b, (size_t)q->n);
+                if (!mqtt_mandar(s, 0x30, c, m + 8 + q->n)) {
+                    net_falhou(ger, "envio falhou"); close(s); return;
+                }
+            }
+            __sync_synchronize();
+            no_leitura = (no_leitura + 1) % NET_SAIDA;
+        }
+        if (saindo) break;
+
+        uint32_t t = segundos();
+        if (!pronta && t - inicio > 15) { net_falhou(ger, "servidor nao respondeu"); break; }
+        if (pronta && t - ultimo_rx > 50) { net_falhou(ger, "servidor parou"); break; }
+        if (pronta && t - ultimo_ping >= 20) { (void)mqtt_mandar(s, 0xC0, 0, 0); ultimo_ping = t; }
+
+        struct pollfd pf = { s, POLLIN, 0 };
+        if (poll(&pf, 1, 10) <= 0) continue;
+        r = (int)recv(s, rx + tem, (size_t)(MQTT_BUF - tem), 0);
+        if (r <= 0) { net_falhou(ger, "conexao fechada"); break; }
+        tem += r;
+        ultimo_rx = t;
+
+        for (;;) {                                /* separa os pacotes MQTT do fluxo */
+            if (pular) {
+                int k = pular < tem ? pular : tem;
+                memmove(rx, rx + k, (size_t)(tem - k));
+                tem -= k; pular -= k;
+                if (pular) break;
+            }
+            int cab = 1, tam = 0, mult = 1, completo = 0;
+            while (cab < tem && cab <= 4) {
+                uint8_t x = rx[cab++];
+                tam += (x & 127) * mult;
+                mult *= 128;
+                if (!(x & 128)) { completo = 1; break; }
+            }
+            if (!completo) break;
+            if (cab + tam > MQTT_BUF) { pular = cab + tam; continue; }   /* grande demais: nao e nosso */
+            if (tem < cab + tam) break;
+            const uint8_t *d = rx + cab;
+            int tipo = rx[0] >> 4;
+            if (tipo == 2) {                      /* CONNACK */
+                if (tam < 2 || d[1] != 0) { net_falhou(ger, "servidor recusou"); close(s); return; }
+                p16(c, 1);
+                int m = 2 + por_texto(c + 2, topico);
+                c[m++] = 0;
+                (void)mqtt_mandar(s, 0x82, c, m);
+            } else if (tipo == 9) {               /* SUBACK */
+                if (tam < 3 || d[2] == 0x80) { net_falhou(ger, "sala recusada"); close(s); return; }
+                pronta = 1;
+                net_pronta = ger;
+            } else if (tipo == 3 && !(rx[0] & 6) && tam >= 2) {   /* PUBLISH */
+                int lt = g16(d);
+                if (2 + lt <= tam) net_chegou(d + 2 + lt, tam - 2 - lt, ger);
+            }
+            memmove(rx, rx + cab + tam, (size_t)(tem - cab - tam));
+            tem -= cab + tam;
+        }
+    }
+    (void)mqtt_mandar(s, 0xE0, 0, 0);             /* DISCONNECT */
+    close(s);
+}
+
+static uint32_t internet(void *contexto)
+{
+    (void)contexto;
+    uint32_t feita = 0;
+    for (;;) {
+        uint32_t ger = net_geracao;
+        __sync_synchronize();
+        uint32_t sala = net_sala;
+        if (ger != feita && sala) {
+            feita = ger;
+            net_sessao(sala, ger);
+        } else dormir(20);
+    }
+    return 0;
+}
+
 #ifdef REDE_PC
 static pthread_t th;
 static void *receptor_pc(void *c) { receptor(c); return 0; }
 static int abrir_thread(void) { return pthread_create(&th, 0, receptor_pc, 0) == 0; }
+static pthread_t th_net;
+static void *internet_pc(void *c) { internet(c); return 0; }
+static int abrir_internet(void) { return pthread_create(&th_net, 0, internet_pc, 0) == 0; }
 #else
 static HANDLE th;
 static int abrir_thread(void) { return NT_SUCCESS(xsdk_thread_create_on(&th, 64 * 1024, receptor, 0, 5)); }
+static HANDLE th_net;
+static int abrir_internet(void) { return NT_SUCCESS(xsdk_thread_create_on(&th_net, 64 * 1024, internet, 0, 5)); }
 #endif
 
 static int ler_pacote(Pacote *p)
 {
+    if (online) {
+        if (ni_leitura == ni_escrita) return 0;
+        __sync_synchronize();
+        *p = net_in[ni_leitura];
+        __sync_synchronize();
+        ni_leitura = (ni_leitura + 1) % RX_ANEL;
+        return 1;
+    }
     if (leitura == escrita) return 0;
     __sync_synchronize();
     *p = anel[leitura];
@@ -202,6 +457,15 @@ int rede_iniciar(uint16_t porta)
 
 /* ---- sessao ---- */
 
+static void sair_da_internet(void)
+{
+    if (!online) return;
+    net_sala = 0;
+    __sync_synchronize();
+    net_geracao++;                                /* a thread envia o que falta e desconecta */
+    online = 0;
+}
+
 static void zerar(void)
 {
     n_achadas = 0;
@@ -211,6 +475,7 @@ static void zerar(void)
     peer_porta = 0;
     erro = ERRO_NENHUM;
     leitura = escrita;                                /* joga fora o que sobrou */
+    ni_leitura = ni_escrita;
 }
 
 void rede_cancelar(void)
@@ -220,13 +485,14 @@ void rede_cancelar(void)
         int n = cabecalho(b, T_SAIR);
         for (int i = 0; i < 3; i++) enviar_par(b, n);
     }
+    sair_da_internet();
     zerar();
     estado = sock >= 0 ? R_OCIOSO : R_FECHADO;
 }
 
 void rede_hospedar(uint32_t semente)
 {
-    if (sock < 0) return;
+    if (!online && sock < 0) return;
     zerar();
     sala_id = semente * 2654435761u ^ 0x5BD1E995u;
     if (!sala_id) sala_id = 1;
@@ -235,7 +501,7 @@ void rede_hospedar(uint32_t semente)
 
 void rede_buscar_em(uint32_t ip, uint16_t porta)
 {
-    if (sock < 0) return;
+    if (!online && sock < 0) return;
     zerar();
     alvo_ip = ip;
     alvo_porta = porta;
@@ -244,6 +510,52 @@ void rede_buscar_em(uint32_t ip, uint16_t porta)
 }
 
 void rede_buscar(void) { rede_buscar_em(0xFFFFFFFFu, REDE_PORTA); }
+
+static uint32_t sortear(void)
+{
+    uint32_t v = 0;
+    if (getentropy(&v, sizeof v) != 0) {
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        v = (uint32_t)t.tv_nsec * 2654435761u ^ (uint32_t)t.tv_sec;
+    }
+    return v;
+}
+
+uint32_t rede_codigo_novo(void) { return 100000u + sortear() % 900000u; }
+
+static int abrir_sala(uint32_t codigo)
+{
+    rede_cancelar();
+    if (!net_thread_ativa) {
+        errno = 0;
+        if (!abrir_internet()) { falhou("thread falhou"); return 0; }
+        net_thread_ativa = 1;
+    }
+    do meu_id = sortear(); while (meu_id == 0 || meu_id == 0xFFFFFFFFu);
+    online = 1;
+    net_sala = codigo;
+    __sync_synchronize();
+    net_geracao++;
+    return 1;
+}
+
+int rede_sala_criar(uint32_t codigo)
+{
+    if (!abrir_sala(codigo)) return 0;
+    rede_hospedar(sortear());
+    return 1;
+}
+
+int rede_sala_entrar(uint32_t codigo)
+{
+    if (!abrir_sala(codigo)) return 0;
+    rede_buscar_em(0xFFFFFFFFu, 0);
+    t_procura = agora;
+    return 1;
+}
+
+int rede_servidor_ok(void) { return online && net_pronta == net_geracao; }
 
 int rede_partidas(RedePartida *v, int max)
 {
@@ -423,10 +735,23 @@ static void tratar(const Pacote *p)
 void rede_atualizar(void)
 {
     agora++;
-    if (rx_morto && estado != R_FECHADO && estado != R_ERRO) falhar(ERRO_SOCKET);
+    if (!online && rx_morto && estado != R_FECHADO && estado != R_ERRO) falhar(ERRO_SOCKET);
+    if (online && net_caiu == net_geracao && estado != R_ERRO) falhar(ERRO_SERVIDOR);
     Pacote p;
     while (ler_pacote(&p)) tratar(&p);
 
+    uint32_t vale = online ? NET_PARTIDA_VALE : PARTIDA_VALE;
+    uint32_t entrar_cada = online ? NET_ENTRAR_CADA : ENTRAR_CADA;
+    uint32_t entrar_limite = online ? NET_ENTRAR_LIMITE : ENTRAR_LIMITE;
+    uint32_t silencio = online ? NET_SILENCIO : SILENCIO;
+    uint32_t ping_cada = online ? NET_PING_CADA : PING_CADA;
+    int reenvio = online ? NET_REENVIO : REENVIO;
+
+    if (online && estado == R_BUSCANDO) {
+        if (!rede_servidor_ok()) { t_procura = agora; return; }
+        if (n_achadas) { rede_entrar(0); return; }    /* o codigo ja escolheu a sala */
+        if (agora - t_procura > NET_BUSCA_LIMITE) { falhar(ERRO_SEM_SALA); return; }
+    }
     if (estado == R_BUSCANDO) {
         if (agora - t_busca >= BUSCA_CADA) {
             uint8_t b[CAB];
@@ -435,15 +760,15 @@ void rede_atualizar(void)
             t_busca = agora;
         }
         for (int i = 0; i < n_achadas;)               /* esquece quem parou de anunciar */
-            if (agora - achadas[i].visto > PARTIDA_VALE) achadas[i] = achadas[--n_achadas];
+            if (agora - achadas[i].visto > vale) achadas[i] = achadas[--n_achadas];
             else i++;
     } else if (estado == R_ENTRANDO) {
-        if (agora - t_entrar > ENTRAR_LIMITE) falhar(ERRO_TEMPO);
-        else if ((agora - t_entrar) % ENTRAR_CADA == 0) enviar_entrar();
+        if (agora - t_entrar > entrar_limite) falhar(ERRO_TEMPO);
+        else if ((agora - t_entrar) % entrar_cada == 0) enviar_entrar();
     } else if (estado == R_JOGANDO) {
-        if (agora - ultimo_rx > SILENCIO) { falhar(ERRO_TEMPO); return; }
-        if (fila_n && (int)agora - fila_t >= REENVIO) enviar_cabeca();
-        if (agora - t_ping >= PING_CADA) {
+        if (agora - ultimo_rx > silencio) { falhar(ERRO_TEMPO); return; }
+        if (fila_n && (int)agora - fila_t >= reenvio) enviar_cabeca();
+        if (agora - t_ping >= ping_cada) {
             uint8_t b[CAB];
             int n = cabecalho(b, T_PING);
             enviar_par(b, n);

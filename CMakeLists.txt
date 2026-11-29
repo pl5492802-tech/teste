@@ -13,8 +13,8 @@ foreach(nome tiro lupa cigarro)
         DEPENDS ${SRC}/gerar_som.py ${SRC}/${nome}.bin VERBATIM)
     list(APPEND GRAVACOES ${CMAKE_CURRENT_BINARY_DIR}/${nome}_data.c)
 endforeach()
-# modo online (System Link). Se o build quebrar por causa dele, troque ON por OFF.
-option(JOGO_ONLINE "Modo online pela rede local (System Link)" ON)
+# modo online (internet e System Link). Se o build quebrar por causa dele, troque ON por OFF.
+option(JOGO_ONLINE "Modo online (internet e rede local)" ON)
 if(JOGO_ONLINE)
     set(ONLINE_FONTES ${SRC}/rede.c)
 endif()
